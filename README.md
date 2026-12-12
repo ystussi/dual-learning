@@ -21,5 +21,5 @@ This repository contains the data and code from the project "Computational signa
 
 - Content \
     The `code` folder contains the `R` code used to perform the statistical analyses and the `MATLAB` scripts used for the computational modeling analyses.
-    The `data` folder (to be uploaded) contains the dataset used in the analyses.
+    The `data` folder (will be available upon submission of the preprint) contains the dataset used in the analyses.
 ```
