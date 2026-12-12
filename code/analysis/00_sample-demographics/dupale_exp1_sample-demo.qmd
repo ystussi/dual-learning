@@ -1,0 +1,375 @@
+---
+title: "DUPALE - SAMPLE DEMOGRAPHICS"
+date: last-modified
+author: 
+  - name: "Yoann Stussi"
+    orcid: 0000-0002-8601-6737
+    affiliations:
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+      - name: "Department of Psychology, FPSE, University of Geneva"
+  - name: "Yvain Tisserand"
+    orcid: 0000-0001-9027-6497
+    affiliations:
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+  - name: "Maël Lebreton"
+    orcid: 0000-0002-2071-4890
+    affiliations:
+      - name: "Paris-Jourdan Sciences Économiques UMR8545, CNRS & Paris School of Economics"
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+  - name: "Stefano Palminteri"
+    orcid: 0000-0001-5768-6646
+    affiliations:
+      - name: "Département d’Études Cognitives, Ecole Normale Supérieure, Université de Recherche Paris Sciences et Lettres"
+      - name: "Laboratoire de Neurosciences Cognitives et Computationnelles, Institut National de la Santé et de la Recherche Médicale"
+  - name: "Eva R. Pool"
+    orcid: 0000-0001-5929-1007
+    affiliations:
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+      - name: "Department of Psychology, FPSE, University of Geneva"
+format:
+  html:
+    self-contained: true
+    keep_md: true
+    toc: true
+    toc-depth: 5
+---
+  
+Code for reporting the sample demographics for the project "Asymmetries in reinforcement learning"
+
+<!----------------------------------------------------------------------------->
+
+***
+# **SETUP**
+***
+
+```{r setup}
+#| include: false
+
+knitr::opts_chunk$set(
+  echo = TRUE, 
+  include = TRUE, 
+  warning = FALSE, 
+  message = FALSE, 
+  cache = TRUE, 
+  cache.lazy = FALSE
+)
+here::i_am("code/analysis/00_sample-demographics/dupale_exp1_sample-demo.qmd")
+```
+
+## Packages
+
+Load the libraries necessary for analysis and plotting
+
+```{r packages}
+#----PACMAN PACKAGE
+if (!require(pacman)) {
+  install.packages("pacman")
+  library(pacman)
+}
+pacman::p_load(
+  here,
+  knitr,
+  rmarkdown,
+  kableExtra,
+  utils,
+  devtools,
+  tidyverse
+)
+```
+
+## Session information
+
+Print the session information
+
+```{r sessionInfo}
+utils::sessionInfo()
+```
+
+<!----------------------------------------------------------------------------->
+
+***
+# **DIRECTORIES, DATA FILES, & FUNCTIONS**
+***
+
+## Directories
+
+Define the different directories where the data files are located
+
+```{r dir}
+#----SET WORKING DIRECTORY
+dir.home <- here::here()
+
+
+#----DIRECTORIES
+dir.code <- here::here(dir.home, "code", "analysis", "00_sample-demographics")
+dir.fun <- here::here(dir.home, "code", "fun")
+dir.data <- here::here(dir.home, "data")
+```
+
+## Files
+
+List the data file(s) from the data directory
+
+```{r files}
+#----LIST FILES
+# BEHAVIOR DURING LEARNING TASK
+file.learn <- list.files(
+  path = dir.data, 
+  pattern = "*task-learn.tsv",
+  full.names = TRUE,
+  recursive = TRUE
+)
+
+# PARTICIPANT FILE
+file.participant <- list.files(
+  path = dir.data,
+  pattern = "participants.tsv",
+  full.names = TRUE,
+  recursive = TRUE
+)
+```
+
+<!----------------------------------------------------------------------------->
+
+***
+# **DATAFRAMES**
+***
+
+## **Load and compile data**
+
+Load and compile data files in a data frame
+
+```{r df}
+#----LOAD DATA
+# PARTICIPANTS
+df.participant <- readr::read_tsv(
+  file.participant,
+  show_col_types = FALSE,
+  na = "n/a"
+)
+```
+
+## **Exclusion criteria**
+
+Compute exclusion criteria based on task and questionnaire attention checks, and compute chance level based on binomial distribution
+
+```{r df_excl}
+#----EXCLUSION CRITERIA
+# TASK & QUESTIONNAIRE ATTENTION CHECKS
+df.participant <- df.participant |> 
+  dplyr::mutate(
+    excl_attcheck = dplyr::case_when(
+      is.na(task_attcheck_acc) | is.na(quest_attcheck_acc) ~ 1,
+      task_attcheck_acc == 0 | quest_attcheck_acc == 0 ~ 1,         
+      TRUE ~ 0                                                      
+    )
+  )
+
+# COMPUTE N
+# task attention check
+excl.task_attcheck_n <- df.participant |>
+  dplyr::group_by(task_attcheck_acc) |> 
+  dplyr::summarize(n = n())
+
+# questionnaire attention check
+excl.quest_attcheck_n <- df.participant |>
+  dplyr::group_by(quest_attcheck_acc) |> 
+  dplyr::summarize(n = n())
+
+# attention checks
+excl.attcheck_n <- df.participant |>
+  dplyr::group_by(excl_attcheck) |> 
+  dplyr::summarize(n = n())
+```
+
+**Tables of exclusion criteria**
+
+Task attention check
+
+```{r df_excl_task_attcheck_tab}
+#| echo: false
+
+kableExtra::kbl(excl.task_attcheck_n, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+Questionnaire attention check
+
+```{r df_excl_quest_attcheck_tab}
+#| echo: false
+
+kableExtra::kbl(excl.quest_attcheck_n, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+Task & questionnaire attention checks
+
+```{r df_excl_attcheck_tab}
+#| echo: false
+
+kableExtra::kbl(excl.attcheck_n, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+<!----------------------------------------------------------------------------->
+
+***
+# **DESCRIPTIVE STATISTICS**
+***
+
+```{r dstats_demo}
+#----AGE
+# ALL PARTICIPANTS
+df.participant_age_all <- df.participant %>%
+  dplyr::filter(age >= 18) |> # one participant mistakenly indicated 6 -> corrected age = 19
+  dplyr::summarize(
+    n = length(unique(participant_id)),
+    mean = mean(age, na.rm = TRUE),
+    sd = sd(age, na.rm = TRUE),
+    sem = sd/sqrt(n),
+    ci95.lb = mean - qnorm(.975) * sem,
+    ci95.ub = mean + qnorm(.975) * sem,
+    median = median(age, na.rm = TRUE),
+    min = min(age, na.rm = TRUE),
+    max = max(age, na.rm = TRUE),
+    range = max - min
+  )
+
+# BY EXCLUSION 
+df.participant_age <- df.participant %>%
+  dplyr::filter(age >= 18) |> # one participant mistakenly indicated 6 -> corrected age = 19
+  dplyr::group_by(excl_attcheck) |> 
+  dplyr::summarize(
+    n = length(unique(participant_id)),
+    mean = mean(age, na.rm = TRUE),
+    sd = sd(age, na.rm = TRUE),
+    sem = sd/sqrt(n),
+    ci95.lb = mean - qnorm(.975) * sem,
+    ci95.ub = mean + qnorm(.975) * sem,
+    median = median(age, na.rm = TRUE),
+    min = min(age, na.rm = TRUE),
+    max = max(age, na.rm = TRUE),
+    range = max - min
+  )
+
+
+#----SEX
+df.participant_sex <- df.participant %>%
+  dplyr::group_by(sex, excl_attcheck) %>%
+  dplyr::summarize(n = n())
+
+
+#----GENDER
+df.participant_gender <- df.participant %>%
+  dplyr::group_by(gender, excl_attcheck) %>%
+  dplyr::summarize(n = n())
+
+
+#----TASK TIMINGS
+# ALL PARTICIPANTS
+df.participant_timings_all <- df.participant |> 
+  tidyr::pivot_longer(
+    cols = ends_with("_time"),
+    names_to = "task",
+    values_to = "time"
+  ) |> 
+  dplyr::group_by(task) |> 
+  dplyr::summarize(
+    n = n(),
+    mean = mean(time, na.rm = TRUE)/60,
+    sd = sd(time, na.rm = TRUE)/60
+  )
+
+# BY EXCLUSION 
+df.participant_timings <- df.participant |> 
+  tidyr::pivot_longer(
+    cols = ends_with("_time"),
+    names_to = "task",
+    values_to = "time"
+  ) |> 
+  dplyr::group_by(task, excl_attcheck) |> 
+  dplyr::summarize(
+    n = n(),
+    mean = mean(time, na.rm = TRUE)/60,
+    sd = sd(time, na.rm = TRUE)/60
+  )
+```
+
+## Age
+
+### All participants
+
+```{r tab_dstats_age_all}
+#| echo: false
+kableExtra::kbl(df.participant_age_all, digits = 2) %>%
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+### By exclusion status
+
+```{r tab_dstats_age}
+#| echo: false
+kableExtra::kbl(df.participant_age, digits = 2) %>%
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+## Sex
+
+```{r tab_dstats_sex}
+#| echo: false
+kableExtra::kbl(df.participant_sex, digits = 2) %>%
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+## Gender
+
+```{r tab_dstats_gender}
+#| echo: false
+kableExtra::kbl(df.participant_gender, digits = 2) %>%
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+## Task timings
+
+### All participants
+
+```{r tab_dstats_timings_all}
+#| echo: false
+kableExtra::kbl(df.participant_timings_all, digits = 2) %>%
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+### By exclusion status
+
+```{r tab_dstats_timings}
+#| echo: false
+kableExtra::kbl(df.participant_timings, digits = 2) %>%
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```

@@ -1,0 +1,13 @@
+# ignore files in .Rproj.user directory and Rhistory
+.Rproj.user/
+.Rhistory
+
+# ignore system files
+.DS_store
+
+# ignore quarto cache folders
+*_cache/
+.quarto/
+
+# ignore data folder for now (to be updated)
+data/

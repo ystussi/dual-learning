@@ -1,0 +1,2028 @@
+---
+title: "DUPALE - POST-LEARNING TASKS ANALYSIS"
+
+date: last-modified
+
+author: 
+  - name: "Yoann Stussi"
+    orcid: 0000-0002-8601-6737
+    affiliations:
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+      - name: "Department of Psychology, FPSE, University of Geneva"
+  - name: "Yvain Tisserand"
+    orcid: 0000-0001-9027-6497
+    affiliations:
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+  - name: "Maël Lebreton"
+    orcid: 0000-0002-2071-4890
+    affiliations:
+      - name: "Paris-Jourdan Sciences Économiques UMR8545, CNRS & Paris School of Economics"
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+  - name: "Stefano Palminteri"
+    orcid: 0000-0001-5768-6646
+    affiliations:
+      - name: "Département d’Études Cognitives, Ecole Normale Supérieure, Université de Recherche Paris Sciences et Lettres"
+      - name: "Laboratoire de Neurosciences Cognitives et Computationnelles, Institut National de la Santé et de la Recherche Médicale"
+  - name: "Eva R. Pool"
+    orcid: 0000-0001-5929-1007
+    affiliations:
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+      - name: "Department of Psychology, FPSE, University of Geneva"
+
+execute: 
+  echo: true
+  message: false
+  cache: true
+  
+format:
+  html:
+    self-contained: true
+    keep_md: true
+    toc: true
+    toc-depth: 7
+    fig-width: 9
+    fig-height: 6
+    fig-retina: 1
+    fig-align: center
+    dip: 600
+---
+  
+Code for data analysis and visualization of choice rate and contingency and pleasantness ratings during the post-learning relative preference and rating tasks for the project "Computational signatures of extinction trajectories in choice behavior"
+
+<!----------------------------------------------------------------------------->
+
+***
+# **SETUP**
+***
+
+## Packages
+
+Load the libraries necessary for analysis and plotting
+
+```{r packages}
+#----PACMAN PACKAGE
+if (!require(pacman)) {
+  install.packages("pacman")
+  library(pacman)
+}
+pacman::p_load(
+  here,
+  knitr,
+  rmarkdown,
+  kableExtra,
+  utils,
+  devtools,
+  tidyverse,
+  cowplot, 
+  GGally, 
+  lme4, 
+  lmerTest, 
+  afex, 
+  emmeans, 
+  car, 
+  glmtoolbox,
+  optimx, 
+  dfoptim,
+  r2glmm, 
+  effectsize,
+  performance
+)
+```
+
+## R and knitr setup
+
+Define global knitr options and set project root for reproducible file paths
+
+```{r setup}
+# global knitr default options
+knitr::opts_chunk$set(
+  cache.lazy = FALSE,
+  dev = "png", 
+  dev.args = list(png = list(type = "cairo-png"))
+)
+
+# set project root
+here::i_am("code/analysis/01_beh/task-postlearn/dupale_exp1_task-postlearn_beh.qmd")
+```
+
+## Session information
+
+Print the session information
+
+```{r sessionInfo}
+utils::sessionInfo()
+```
+
+
+## Aesthetics
+
+Define the general aesthetics for the plots (plot theme)
+
+
+```{r plot_theme}
+#----PLOT THEME
+plot.theme <- theme_classic(
+  base_size = 16, 
+  base_family = "Helvetica"
+) + 
+  theme(
+    strip.text.x = element_text(face = "bold"), 
+    strip.background = element_blank(),
+    legend.justification = c(1,1), 
+    legend.position = "right",
+    legend.text = element_text(size = 14),
+    axis.title.x = element_text(size = 16, face = "bold"),
+    axis.title.y = element_text(size = 16, face = "bold"),
+    axis.text.x = element_text(size = 14),
+    axis.text.y = element_text(size = 14)
+  )
+
+
+#----VIRIDIS OPTIONS
+vir_begin = .25
+vir_end = .75
+vir_opt = "mako"
+vir_opt2 = "magma"
+```
+
+## Parameters
+
+Define seed for rng and set data exclusion
+
+```{r param}
+#----REPRODUCIBILITY IN RANDOM SAMPLING AND SIMULATIONS
+# SEED
+seed = 1414
+
+
+#----DATA EXCLUSION
+# PARTICIPANTS
+# exclude participants with failed attention checks
+exclusion = TRUE
+```
+
+<!----------------------------------------------------------------------------->
+***
+# **DIRECTORIES, DATA FILES, & FUNCTIONS**
+***
+  
+## Directories
+  
+Define the different directories where the data files are located
+
+```{r dir}
+#----SET WORKING DIRECTORY
+dir.home <- here::here()
+
+
+#----DIRECTORIES
+dir.code <- file.path(dir.home, "code", "analysis", "02_beh", "task-postlearn")
+dir.fun <- file.path(dir.home, "code", "fun")
+dir.data <- file.path(dir.home, "data")
+dir.participant <- file.path(dir.home, "data")
+```
+
+## Files
+
+List the data file(s) from the data directory
+
+```{r files}
+#----LIST FILES
+# BEHAVIOR
+# post-learning relative preference task
+file.pref <- list.files(
+  path = dir.data, 
+  pattern = "*task-choice.tsv",
+  full.names = TRUE,
+  recursive = TRUE
+)
+# rating task
+file.ratings <- list.files(
+  path = dir.data, 
+  pattern = "*task-ratings.tsv",
+  full.names = TRUE,
+  recursive = TRUE
+)
+
+# PARTICIPANT FILE
+file.participant <- list.files(
+  path = dir.participant,
+  pattern = "participants.tsv",
+  full.names = TRUE,
+  recursive = TRUE
+)
+```
+
+## Functions
+
+Source custom-made functions
+
+```{r fun}
+#----STATS
+# SUMMARY STATISTICS
+source(file.path(dir.fun, "stats", "dstats_summary.R")) # R function to compute summary statistics
+
+# EFFECT SIZE
+source(file.path(dir.fun, "stats", "cohen_d_ci.R")) # function to compute Cohen's d and confidence intervals
+```
+
+<!----------------------------------------------------------------------------->
+
+***
+# **DATAFRAMES**
+***
+
+## Load and compile data
+
+Load and compile data files in a data frame
+
+```{r df}
+#----LOAD DATA
+# PARTICIPANTS
+df.participant <- readr::read_tsv(
+  file.participant,
+  show_col_types = FALSE,
+  na = "n/a"
+) |> 
+  dplyr::mutate(
+    excl_attcheck = dplyr::case_when(
+      is.na(task_attcheck_acc) | is.na(quest_attcheck_acc) ~ 1,
+      task_attcheck_acc == 0 | quest_attcheck_acc == 0 ~ 1,         
+      TRUE ~ 0                                                      
+    )
+  )
+
+# RELATIVE PREFERENCE TASK
+# wide format
+df.pref_all_wide <- readr::read_tsv(
+  file.pref,
+  show_col_types = FALSE,
+  na = "n/a"
+) |> 
+  # create binary choice variables for each slot machine
+  dplyr::mutate(
+    choice_val_75 = dplyr::case_when(
+      (option_chosen == "val_75") ~ 1,
+      (option_chosen != "val_75") & (option_left == "val_75" | option_right == "val_75") ~ 0
+    ),
+    choice_val_25 = dplyr::case_when(
+      (option_chosen == "val_25") ~ 1,
+      (option_chosen != "val_25") & (option_left == "val_25" | option_right == "val_25") ~ 0
+    ),
+    choice_deval_75 = dplyr::case_when(
+      (option_chosen == "deval_75") ~ 1,
+      (option_chosen != "deval_75") & (option_left == "deval_75" | option_right == "deval_75") ~ 0
+    ),
+    choice_deval_25 = dplyr::case_when(
+      (option_chosen == "deval_25") ~ 1,
+      (option_chosen != "deval_25") & (option_left == "deval_25" | option_right == "deval_25") ~ 0
+    )
+  ) |> 
+  dplyr::left_join(
+    df.participant |> dplyr::select(participant_id, excl_attcheck)
+  )
+
+# long format
+df.pref_all <- df.pref_all_wide |>
+  dplyr::rename_with(
+    ~ stringr::str_remove(.x, "choice_"),
+    dplyr::starts_with("choice_")
+  ) |> 
+  tidyr::pivot_longer(
+    cols = val_75:deval_25,
+    names_to = "slot",
+    values_to = "choice"
+  ) |> 
+  tidyr::separate(
+    col = "slot",
+    into = c("condition", "outprob"),
+    sep = "_"
+  ) |> 
+  dplyr::mutate(
+    condition = if_else(
+      condition == "val",
+      "valued",
+      "devalued"
+    )
+  ) |> 
+  dplyr::left_join(
+    df.participant |> dplyr::select(participant_id, excl_attcheck)
+  )
+
+# RATING TASK
+# long format
+df.ratings_all <- readr::read_tsv(
+  file.ratings,
+  show_col_types = FALSE,
+  na = "n/a"
+) |> 
+  dplyr::left_join(
+    df.participant |> dplyr::select(participant_id, excl_attcheck)
+  )
+
+# wide format
+df.ratings_all_wide <- df.ratings_all |>
+  dplyr::group_by(participant_id, condition, outprob) |> 
+  dplyr::summarize(
+    contingency = mean(contingency, na.rm = TRUE),
+    pleasantness = mean(pleasantness, na.rm = TRUE),
+    excl_attcheck = first(excl_attcheck, na_rm = TRUE)
+  ) |> 
+  tidyr::pivot_wider(
+    names_from = c(condition, outprob),
+    values_from = c(contingency, pleasantness),
+    names_sep = "_"
+  ) |> 
+  dplyr::ungroup()
+```
+
+## Aggregated dataframes
+
+Compute aggregated dataframes
+
+```{r df_agg}
+#----AGGREGATED DATA FRAME
+# WIDE FORMAT
+df.pref_all_agg_wide <- df.pref_all_wide %>%
+  dplyr::group_by(participant_id) %>%
+  dplyr::summarize(
+    val_75 = mean(choice_val_75, na.rm = TRUE),
+    val_25 = mean(choice_val_25, na.rm = TRUE),
+    deval_75 = mean(choice_deval_75, na.rm = TRUE),
+    deval_25 = mean(choice_deval_25, na.rm = TRUE),
+    excl_attcheck = first(excl_attcheck, na_rm = TRUE)
+  )
+
+# LONG FORMAT
+df.pref_all_agg <- df.pref_all_agg_wide %>%
+  tidyr::pivot_longer(
+    cols = c(val_75:deval_25),
+    names_to = "slot",
+    values_to = "choice"
+  ) |> 
+  tidyr::separate(
+    col = "slot",
+    into = c("condition", "outprob"),
+    sep = "_"
+  ) |> 
+  dplyr::mutate(
+    condition = if_else(
+      condition == "val",
+      "valued",
+      "devalued"
+    )
+  )
+```
+
+## Data exclusion
+
+Determine whether to exclude participants who failed attention checks during the choice-based extinction task and/or the questionnaires
+
+```{r df_exclusion}
+#----DATA EXCLUSION
+# DATAFRAME LIST
+dfs <- list(
+  pref = df.pref_all,
+  pref_wide = df.pref_all_wide,
+  pref_agg = df.pref_all_agg,
+  pref_agg_wide = df.pref_all_agg_wide,
+  ratings = df.ratings_all,
+  ratings_wide = df.ratings_all_wide
+)
+
+# DETERMINE EXCLUSION
+if (exclusion == TRUE) {
+  # exclude participants who failed attention checks
+  dfs <- purrr::map(
+    dfs,
+    ~ dplyr::filter(.x, excl_attcheck == 0)
+  )
+}
+
+# ASSIGN DATAFRAMES
+# relative preference dataframes
+# trial-by-trial
+df.pref <- dfs$pref
+df.pref_wide <- dfs$pref_wide
+# aggregated
+df.pref_agg <- dfs$pref_agg
+df.pref_agg_wide <- dfs$pref_agg_wide
+
+# rating dataframes
+df.ratings <- dfs$ratings
+df.ratings_wide <- dfs$ratings_wide
+```
+
+<!----------------------------------------------------------------------------->
+***
+# **STATISTICAL ANALYSES**
+***
+
+## Preliminaries to analysis
+
+Set sum-to-zero convention for effect weights
+
+```{r stats_pre_contrast_setup}
+options(contrasts = c("contr.sum", "contr.poly"))
+```
+
+Define data factors
+
+```{r stats_pre_data_factors}
+#----RELATIVE PREFERENCE TASK
+# trial-by-trial dataframe
+df.pref <- df.pref |> 
+  dplyr::mutate(
+    participant_id = factor(participant_id),
+    condition = factor(condition, levels = c("valued", "devalued")),
+    outprob = factor(outprob, levels = c("75", "25"))
+  )
+# aggregated dataframe
+df.pref_agg <- df.pref_agg |> 
+  dplyr::mutate(
+    participant_id = factor(participant_id),
+    condition = factor(condition, levels = c("valued", "devalued")),
+    outprob = factor(outprob, levels = c("75", "25"))
+  )
+
+
+#----RATING TASK
+df.ratings <- df.ratings |> 
+  dplyr::mutate(
+    participant_id = factor(participant_id),
+    condition = factor(condition, levels = c("valued", "devalued")),
+    outprob = factor(outprob, levels = c("75", "25"))
+  )
+```
+
+## Post-learning relative preference task
+
+### Choice rate
+
+Analyses of choice rate during the relative preference task
+
+#### Descriptive statistics
+
+```{r stats_pref_dstats}
+#| echo: false
+
+#----DATAFRAME
+df.pref_dstats <- dstats_summary(
+  data = df.pref_agg,
+  group_vars = c("condition", "outprob"),
+  dv = "choice"
+)
+
+
+#----TABLE
+kableExtra::kbl(df.pref_dstats, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+#### Descriptive plot
+
+Plot choice rate by condition (valued vs. devalued) and reward probability (75% vs. 25%)
+
+```{r stats_pref_plot}
+#| echo: false
+#| warning: false
+
+#----RAINCLOUD PlOT
+pref.plot <- ggplot(
+  data = df.pref_agg,
+  aes(
+    x = interaction(factor(outprob, levels = c("75", "25")), factor(condition, levels = c("valued","devalued"))),
+    y = choice,
+    color = factor(condition, levels = c("valued","devalued")),
+    fill = factor(condition, levels = c("valued","devalued"))
+  )
+) +
+  ggrain::geom_rain(
+    rain.side = "r",
+    boxplot.args = list(
+      color = "black",
+      linewidth = .75,
+      notch = TRUE,
+      outlier.shape = NA,
+      show.legend = FALSE
+    ),
+    boxplot.args.pos = list(
+      width = .2,
+      position = position_nudge(x = .3)
+    ),
+    point.args = list(
+      alpha = 1/3,
+      size = 2,
+      show.legend = FALSE
+    ),
+    point.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    violin.args = list(
+      alpha = .5,
+      color = NA,
+      adjust = 1.5,
+      quantiles = FALSE,
+      trim = FALSE
+    ),
+    violin.args.pos = list(
+      position = position_nudge(
+        x = c(
+          rep(.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2)
+        )
+      )
+    )
+  ) +
+  # geom_pointrange(
+  #   data = df.pref_dstats,
+  #   aes(
+  #     y = mean,
+  #     ymin = ci95.lb,
+  #     ymax = ci95.ub
+  #   ),
+  #   stat = "identity",
+  #   color = "black",
+  #   fill = "black",
+  #   #alpha = 2/3,
+  #   #position = position_nudge(x = .2),
+  #   linewidth = 1,
+  #   size = 1/5,
+  #   show.legend = FALSE
+  # ) +
+  geom_crossbar(
+    data = df.pref_dstats,
+    aes(
+      y = mean,
+      ymin = ci95.lb,
+      ymax = ci95.ub
+    ),
+    stat = "identity",
+    color = "black",
+    alpha = 2/3,
+    width = .3,
+    show.legend = FALSE
+  ) +
+  labs(
+    x = "Slot machine value",
+    y = "Choice rate"
+  ) +
+  guides(color = "none") +
+  scale_x_discrete(
+    labels = c("High", "Low", "High", "Low")
+  ) +
+  scale_y_continuous(
+    breaks = seq(0,1,.25),
+    limits = c(0,1),
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = NULL,
+    begin = vir_begin,
+    end = vir_end,
+    option = vir_opt,
+    direction = -1,
+    aesthetics = c("color", "fill"),
+    labels = c("Valued", "Devalued")
+  ) +
+  coord_cartesian(clip = "off") +
+  plot.theme
+
+# remove notch > max
+pref.plot_build <- ggplot_build(pref.plot)
+pref.plot_build$data[[2]]$notchupper[1] <- pref.plot_build$data[[2]]$upper[1]
+pref.plot_build$data[[2]]$notchupper[3] <- pref.plot_build$data[[2]]$upper[3]
+pref.plot_ggtable <- ggplot_gtable(pref.plot_build)
+pref.plot2 <- cowplot::ggdraw(pref.plot_ggtable)
+
+# print plot
+pref.plot2
+```
+
+#### Repeated-measures ANOVA
+
+Compute repeated-measures ANOVA with:
+
+-   choice rate as the dependent variable
+
+-   reward probability (75% vs. 25%) and condition (valued vs. devalued) as within-participants factors
+
+<See Results, "Subjective valuation does not fully mirror behavioral extinction" (p. 9) of the manuscript>
+    
+##### Model
+
+```{r stats_pref_aov}
+#----RM ANOVA
+# RUN MODEL
+pref.aov <- afex::aov_car(
+  choice ~ outprob*condition + Error(participant_id/outprob*condition),
+  data = df.pref_agg,
+  anova_table = list(es = "pes")
+)
+pref.aov
+
+# EFFECT SIZES
+pref.aov_es <- effectsize::omega_squared(
+  pref.aov,
+  ci = .90,
+  partial = TRUE,
+  alternative = "two.sided"
+)
+print(pref.aov_es, digits = 3)
+```
+
+##### Residuals
+
+```{r stats_pref_aov_resid}
+#| echo: false
+#| warning: false
+#| fig-width: 12
+#| fig-height: 9
+
+#----RESIDUALS
+# DATAFRAME
+df.pref.aov_r <- data.frame(
+  resid = residuals(pref.aov),
+  std_resid = scale(residuals(pref.aov)),
+  fitted = fitted(pref.aov),
+  outprob = df.pref_agg$outprob,
+  condition = df.pref_agg$condition
+)
+
+# PLOTS
+# histogram
+pref.aov_r.hist <- ggplot(
+  data = df.pref.aov_r,
+  aes(x = resid)
+) +
+  geom_histogram(
+    aes(y = after_stat(density)),
+    color = "black",
+    fill = NA
+  ) +
+  geom_density(
+    color = "dimgray",
+    fill = "dimgray",
+    alpha = 1/3
+  ) +
+  labs(
+    x = "Residuals",
+    y = "Density"
+  )
+
+# qq plot
+pref.aov_r.qq <- ggplot(
+  data = df.pref.aov_r,
+  aes(sample = resid)
+) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(
+    x = "Normal theoretical quantiles",
+    y = "Residuals"
+  )
+
+# scatterplot of residuals as f(fitted) - linear relationship
+pref.aov_r.linear <- ggplot(
+  data = df.pref.aov_r,
+  aes(
+    x = fitted, 
+    y = resid
+  )
+) +
+  geom_hline(
+    aes(yintercept = 0),
+    linetype = "dashed"
+  ) +
+  geom_point(
+    aes(
+      col = outprob,
+      shape = outprob
+    ),
+    alpha = 2/3
+  ) +
+  geom_smooth() +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    option = vir_opt2,,
+    direction = -1,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Fitted values",
+    y = "Residuals"
+  )
+
+# scatteplot of residuals as f(sqrt(abs(fitted))) - homogeneity of variances
+pref.aov_r.homovar <- ggplot(
+  data = df.pref.aov_r,
+  aes(
+    x = fitted,
+    y = sqrt(abs(std_resid))
+  )
+) +
+  geom_point(
+    aes(
+      col = condition,
+      shape = outprob
+    ),
+    alpha = 2/3
+  ) +
+  geom_smooth() +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Fitted values",
+    y = expression(sqrt(abs("Standardized residuals")))
+  )
+
+# boxplot of residuals by condition
+pref.aov_r.cond <- ggplot(
+  data = df.pref.aov_r,
+  aes(
+    x = condition,
+    y = resid,
+    color = condition
+  )
+) +
+  geom_boxplot(alpha = .5) +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Condition",
+    y = "Residuals"
+  ) 
+
+# boxplot of residuals by phase
+pref.aov_r.prob <- ggplot(
+  data = df.pref.aov_r,
+  aes(
+    x = outprob,
+    y = resid,
+    color = outprob
+  )
+) +
+  geom_boxplot(alpha = .5) +
+  labs(
+    x = "Phase",
+    y = "Residuals"
+  ) +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    option = vir_opt2,
+    direction = -1,
+    aesthetics = c("color", "fill")
+  )
+
+# print residual plots
+cowplot::plot_grid(
+  pref.aov_r.hist,
+  pref.aov_r.qq,
+  pref.aov_r.linear,
+  pref.aov_r.homovar,
+  pref.aov_r.prob,
+  pref.aov_r.cond
+)
+#-------------------------------------------------------------------------------
+# MODEL CHECK
+pref.aov_check <- performance::check_model(pref.aov)
+pref.aov_check
+```
+
+##### Follow-up comparisons
+
+Compute follow-up comparisons and marginal means
+
+<See Table 2, p. 12>
+
+```{r stats_pref_aov_cont}
+#----MAIN EFFECT OF REWARD PROBABILITY
+# EMMEANS
+pref.aov_emm_outprob <- emmeans::emmeans(
+  pref.aov,
+  specs = "outprob"
+)
+pref.aov_emm_outprob
+
+
+#----MAIN EFFECT OF CONDITION
+# EMMEANS
+pref.aov_emm_cond <- emmeans::emmeans(
+  pref.aov,
+  specs = "condition"
+)
+pref.aov_emm_cond
+
+
+#----INTERACTION OUTPROB*CONDITION
+# EMMEANS
+pref.aov_emm_inter <- emmeans::emmeans(
+  pref.aov,
+  ~ outprob*condition
+)
+pref.aov_emm_inter
+
+# FOLLOW-UP COMPARISONS
+# unadjusted p-values
+pref.aov_emm_inter_c <- emmeans::contrast(
+  pref.aov_emm_inter,
+  method = "pairwise",
+  adjust = "none"
+)
+# adjusted p-values
+pref.aov_emm_inter_c_fdr <- update(
+  pref.aov_emm_inter_c,
+  adjust = "fdr"
+)
+
+#----effect sizes
+# valued 75 vs. valued 25
+pref.aov_emm_inter.es_val75_val25 <- cohen_d_ci(
+  x = df.pref_agg_wide$val_75,
+  y = df.pref_agg_wide$val_25,
+  paired = TRUE,
+  conf.level = .95
+)
+# valued 75 vs. devalued 75
+pref.aov_emm_inter.es_val75_deval75 <- cohen_d_ci(
+  x = df.pref_agg_wide$val_75,
+  y = df.pref_agg_wide$deval_75,
+  paired = TRUE,
+  conf.level = .95
+)
+# valued 75 vs. devalued 25
+pref.aov_emm_inter.es_val75_deval25 <- cohen_d_ci(
+  x = df.pref_agg_wide$val_75,
+  y = df.pref_agg_wide$deval_25,
+  paired = TRUE,
+  conf.level = .95
+)
+# valued 25 vs. devalued 75
+pref.aov_emm_inter.es_val25_deval75 <- cohen_d_ci(
+  x = df.pref_agg_wide$val_25,
+  y = df.pref_agg_wide$deval_75,
+  paired = TRUE,
+  conf.level = .95
+)
+# valued 25 vs. devalued 25
+pref.aov_emm_inter.es_val25_deval25 <- cohen_d_ci(
+  x = df.pref_agg_wide$val_25,
+  y = df.pref_agg_wide$deval_25,
+  paired = TRUE,
+  conf.level = .95
+)
+# devalued 75 vs. devalued 25
+pref.aov_emm_inter.es_deval75_deval25 <- cohen_d_ci(
+  x = df.pref_agg_wide$deval_75,
+  y = df.pref_agg_wide$deval_25,
+  paired = TRUE,
+  conf.level = .95
+)
+
+#----summary
+pref.aov_emm_inter.es <- summary(pref.aov_emm_inter_c)
+pref.aov_emm_inter.es$p.value.fdr <- summary(pref.aov_emm_inter_c_fdr)$p.value
+
+# Cohen's d_av
+pref.aov_emm_inter.es$d_av <- c(
+  pref.aov_emm_inter.es_val75_val25$d_av,
+  pref.aov_emm_inter.es_val75_deval75$d_av,
+  pref.aov_emm_inter.es_val75_deval25$d_av,
+  pref.aov_emm_inter.es_val25_deval75$d_av,
+  pref.aov_emm_inter.es_val25_deval25$d_av,
+  pref.aov_emm_inter.es_deval75_deval25$d_av
+)
+# ci lower bound
+pref.aov_emm_inter.es$d_av_ci_lb <- c(
+  pref.aov_emm_inter.es_val75_val25$ci_lower_d_av,
+  pref.aov_emm_inter.es_val75_deval75$ci_lower_d_av,
+  pref.aov_emm_inter.es_val75_deval25$ci_lower_d_av,
+  pref.aov_emm_inter.es_val25_deval75$ci_lower_d_av,
+  pref.aov_emm_inter.es_val25_deval25$ci_lower_d_av,
+  pref.aov_emm_inter.es_deval75_deval25$ci_lower_d_av
+)
+# ci upper bound
+pref.aov_emm_inter.es$d_av_ci_ub <- c(
+  pref.aov_emm_inter.es_val75_val25$ci_upper_d_av,
+  pref.aov_emm_inter.es_val75_deval75$ci_upper_d_av,
+  pref.aov_emm_inter.es_val75_deval25$ci_upper_d_av,
+  pref.aov_emm_inter.es_val25_deval75$ci_upper_d_av,
+  pref.aov_emm_inter.es_val25_deval25$ci_upper_d_av,
+  pref.aov_emm_inter.es_deval75_deval25$ci_upper_d_av
+)
+
+# table
+pref.aov_emm_inter.es |>
+  dplyr::rename(
+    se = SE,
+    t = t.ratio,
+    p = p.value,
+    p_fdr = p.value.fdr
+  ) |> 
+kableExtra::kbl(digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+## Post-learning rating task
+
+### Contingency
+
+Analyses of contingency ratings during the rating task
+
+#### Descriptive statistics
+
+```{r stats_ratings_cont_dstats}
+#| echo: false
+
+#----DATAFRAME
+df.cont_dstats <- dstats_summary(
+  data = df.ratings,
+  group_vars = c("condition", "outprob"),
+  dv = "contingency"
+)
+
+
+#----TABLE
+kableExtra::kbl(df.cont_dstats, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+#### Descriptive plot
+
+Plot contingency ratings by condition (valued vs. devalued) and reward probability (75% vs. 25%)
+
+```{r stats_ratings_cont_plot}
+#| echo: false
+#| warning: false
+
+#----RAINCLOUD PlOT
+ratings_cont.plot <- ggplot(
+  data = df.ratings,
+  aes(
+    x = interaction(factor(outprob, levels = c("75", "25")), factor(condition, levels = c("valued","devalued"))),
+    y = contingency,
+    color = factor(condition, levels = c("valued","devalued")),
+    fill = factor(condition, levels = c("valued","devalued"))
+  )
+) +
+  ggrain::geom_rain(
+    rain.side = "r",
+    boxplot.args = list(
+      color = "black",
+      linewidth = .75,
+      notch = TRUE,
+      outlier.shape = NA,
+      show.legend = FALSE
+    ),
+    boxplot.args.pos = list(
+      width = .2,
+      position = position_nudge(x = .3)
+    ),
+    point.args = list(
+      alpha = 1/3,
+      size = 2,
+      show.legend = FALSE
+    ),
+    point.args.pos = list(
+      position = position_jitter(
+        width = .1,
+        seed = seed
+      )
+    ),
+    violin.args = list(
+      alpha = .5,
+      color = NA,
+      adjust = 1.5,
+      quantiles = FALSE,
+      trim = FALSE
+    ),
+    violin.args.pos = list(
+      position = position_nudge(
+        x = c(
+          rep(.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2)
+        )
+      )
+    )
+  ) +
+  # geom_pointrange(
+  #   data = df.cont_dstats,
+  #   aes(
+  #     y = mean,
+  #     ymin = ci95.lb,
+  #     ymax = ci95.ub
+  #   ),
+  #   stat = "identity",
+  #   color = "black",
+  #   middle.linetype = "dashed",
+  #   linewidth = 1,
+  #   size = 1/5,
+  #   show.legend = FALSE
+  # ) +
+  geom_crossbar(
+    data = df.cont_dstats,
+    aes(
+      y = mean,
+      ymin = ci95.lb,
+      ymax = ci95.ub
+    ),
+    stat = "identity",
+    color = "black",
+    alpha = 2/3,
+    width = .3,
+    show.legend = FALSE
+  ) +
+  labs(
+    x = "Slot machine value",
+    y = "Contingency rating"
+  ) +
+  guides(color = "none") +
+  scale_x_discrete(
+    labels = c("High", "Low", "High", "Low")
+  ) +
+  scale_y_continuous(
+    breaks = seq(0,100,25),
+    limits = c(0,100),
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = NULL,
+    begin = vir_begin,
+    end = vir_end,
+    option = vir_opt,
+    direction = -1,
+    aesthetics = c("color", "fill"),
+    labels = c("Valued", "Devalued")
+  ) +
+  coord_cartesian(clip = "off") +
+  plot.theme
+
+# print plot
+ratings_cont.plot
+```
+
+#### Repeated-measures ANOVA
+
+Compute repeated-measures ANOVA with:
+
+-   contingency rating as the dependent variable
+
+-   reward probability (75% vs. 25%) and condition (valued vs. devalued) as within-participants factors
+
+<See Results, "Subjective valuation does not fully mirror behavioral extinction" (p. 10) of the manuscript>
+
+##### Model
+
+```{r stats_ratings_cont_aov}
+#----RM ANOVA
+# RUN MODEL
+ratings_cont.aov <- afex::aov_car(
+  contingency ~ outprob*condition + Error(participant_id/outprob*condition),
+  data = df.ratings,
+  anova_table = list(es = "pes")
+)
+ratings_cont.aov
+
+# EFFECT SIZES
+ratings_cont.aov_es <- effectsize::omega_squared(
+  ratings_cont.aov,
+  ci = .90,
+  partial = TRUE,
+  alternative = "two.sided"
+)
+print(ratings_cont.aov_es, digits = 3)
+```
+
+##### Residuals
+
+```{r stats_ratings_cont_aov_resid}
+#| echo: false
+#| warning: false
+#| fig-width: 12
+#| fig-height: 9
+
+#----RESIDUALS
+# DATAFRAME
+df.ratings_cont.aov_r <- data.frame(
+  resid = residuals(ratings_cont.aov),
+  std_resid = scale(residuals(ratings_cont.aov)),
+  fitted = fitted(ratings_cont.aov),
+  outprob = df.ratings$outprob,
+  condition = df.ratings$condition
+)
+
+# PLOTS
+# histogram
+ratings_cont.aov_r.hist <- ggplot(
+  data = df.ratings_cont.aov_r,
+  aes(x = resid)
+) +
+  geom_histogram(
+    aes(y = after_stat(density)),
+    color = "black",
+    fill = NA
+  ) +
+  geom_density(
+    color = "dimgray",
+    fill = "dimgray",
+    alpha = 1/3
+  ) +
+  labs(
+    x = "Residuals",
+    y = "Density"
+  )
+
+# qq plot
+ratings_cont.aov_r.qq <- ggplot(
+  data = df.ratings_cont.aov_r,
+  aes(sample = resid)
+) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(
+    x = "Normal theoretical quantiles",
+    y = "Residuals"
+  )
+
+# scatterplot of residuals as f(fitted) - linear relationship
+ratings_cont.aov_r.linear <- ggplot(
+  data = df.ratings_cont.aov_r,
+  aes(
+    x = fitted, 
+    y = resid
+  )
+) +
+  geom_hline(
+    aes(yintercept = 0),
+    linetype = "dashed"
+  ) +
+  geom_point(
+    aes(
+      col = outprob,
+      shape = outprob
+    ),
+    alpha = 2/3
+  ) +
+  geom_smooth() +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    option = vir_opt2,,
+    direction = -1,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Fitted values",
+    y = "Residuals"
+  )
+
+# scatteplot of residuals as f(sqrt(abs(fitted))) - homogeneity of variances
+ratings_cont.aov_r.homovar <- ggplot(
+  data = df.ratings_cont.aov_r,
+  aes(
+    x = fitted,
+    y = sqrt(abs(std_resid))
+  )
+) +
+  geom_point(
+    aes(
+      col = condition,
+      shape = outprob
+    ),
+    alpha = 2/3
+  ) +
+  geom_smooth() +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Fitted values",
+    y = expression(sqrt(abs("Standardized residuals")))
+  )
+
+# boxplot of residuals by condition
+ratings_cont.aov_r.cond <- ggplot(
+  data = df.ratings_cont.aov_r,
+  aes(
+    x = condition,
+    y = resid,
+    color = condition
+  )
+) +
+  geom_boxplot(alpha = .5) +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Condition",
+    y = "Residuals"
+  ) 
+
+# boxplot of residuals by phase
+ratings_cont.aov_r.prob <- ggplot(
+  data = df.ratings_cont.aov_r,
+  aes(
+    x = outprob,
+    y = resid,
+    color = outprob
+  )
+) +
+  geom_boxplot(alpha = .5) +
+  labs(
+    x = "Phase",
+    y = "Residuals"
+  ) +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    option = vir_opt2,
+    direction = -1,
+    aesthetics = c("color", "fill")
+  )
+
+# print residual plots
+cowplot::plot_grid(
+  ratings_cont.aov_r.hist,
+  ratings_cont.aov_r.qq,
+  ratings_cont.aov_r.linear,
+  ratings_cont.aov_r.homovar,
+  ratings_cont.aov_r.prob,
+  ratings_cont.aov_r.cond
+)
+#-------------------------------------------------------------------------------
+# MODEL CHECK
+ratings_cont.aov_check <- performance::check_model(ratings_cont.aov)
+ratings_cont.aov_check
+```
+
+##### Follow-up comparisons
+
+Compute follow-up comparisons and marginal means
+
+<See Table 2, p. 12>
+
+```{r stats_ratings_cont_aov_cont}
+#----MAIN EFFECT OF REWARD PROBABILITY
+# EMMEANS
+ratings_cont.aov_emm_outprob <- emmeans::emmeans(
+  ratings_cont.aov,
+  specs = "outprob"
+)
+print(as.data.frame(ratings_cont.aov_emm_outprob))
+
+
+#----MAIN EFFECT OF CONDITION
+# EMMEANS
+ratings_cont.aov_emm_cond <- emmeans::emmeans(
+  ratings_cont.aov,
+  specs = "condition"
+)
+print(as.data.frame(ratings_cont.aov_emm_cond))
+
+
+#----INTERACTION outprob*CONDITION
+# EMMEANS
+ratings_cont.aov_emm_inter <- emmeans::emmeans(
+  ratings_cont.aov,
+  ~ outprob*condition
+)
+print(as.data.frame(ratings_cont.aov_emm_inter))
+
+# FOLLOW-UP COMPARISONS
+# unadjusted p-values
+ratings_cont.aov_emm_inter_c <- emmeans::contrast(
+  ratings_cont.aov_emm_inter,
+  method = "pairwise",
+  adjust = "none"
+)
+# adjusted p-values
+ratings_cont.aov_emm_inter_c_fdr <- update(
+  ratings_cont.aov_emm_inter_c,
+  adjust = "fdr"
+)
+
+#----effect sizes
+# valued 75 vs. valued 25
+ratings_cont.aov_emm_inter.es_val75_val25 <- cohen_d_ci(
+  x = df.ratings_wide$contingency_valued_75,
+  y = df.ratings_wide$contingency_valued_25,
+  paired = TRUE,
+  conf.level = .95
+)
+# valued 75 vs. devalued 75
+ratings_cont.aov_emm_inter.es_val75_deval75 <- cohen_d_ci(
+  x = df.ratings_wide$contingency_valued_75,
+  y = df.ratings_wide$contingency_devalued_75,
+  paired = TRUE,
+  conf.level = .95
+)
+# valued 75 vs. devalued 25
+ratings_cont.aov_emm_inter.es_val75_deval25 <- cohen_d_ci(
+  x = df.ratings_wide$contingency_valued_75,
+  y = df.ratings_wide$contingency_devalued_25,
+  paired = TRUE,
+  conf.level = .95
+)
+# valued 25 vs. devalued 75
+ratings_cont.aov_emm_inter.es_val25_deval75 <- cohen_d_ci(
+  x = df.ratings_wide$contingency_valued_25,
+  y = df.ratings_wide$contingency_devalued_75,
+  paired = TRUE,
+  conf.level = .95
+)
+# valued 25 vs. devalued 25
+ratings_cont.aov_emm_inter.es_val25_deval25 <- cohen_d_ci(
+  x = df.ratings_wide$contingency_valued_25,
+  y = df.ratings_wide$contingency_devalued_25,
+  paired = TRUE,
+  conf.level = .95
+)
+# devalued 75 vs. devalued 25
+ratings_cont.aov_emm_inter.es_deval75_deval25 <- cohen_d_ci(
+  x = df.ratings_wide$contingency_devalued_75,
+  y = df.ratings_wide$contingency_devalued_25,
+  paired = TRUE,
+  conf.level = .95
+)
+
+#----summary
+ratings_cont.aov_emm_inter.es <- summary(ratings_cont.aov_emm_inter_c)
+# adjusted p-values
+ratings_cont.aov_emm_inter.es$p.value.fdr <- summary(ratings_cont.aov_emm_inter_c_fdr)$p.value
+
+# Cohen's d_av
+ratings_cont.aov_emm_inter.es$d_av <- c(
+  ratings_cont.aov_emm_inter.es_val75_val25$d_av,
+  ratings_cont.aov_emm_inter.es_val75_deval75$d_av,
+  ratings_cont.aov_emm_inter.es_val75_deval25$d_av,
+  ratings_cont.aov_emm_inter.es_val25_deval75$d_av,
+  ratings_cont.aov_emm_inter.es_val25_deval25$d_av,
+  ratings_cont.aov_emm_inter.es_deval75_deval25$d_av
+)
+# ci lower bound
+ratings_cont.aov_emm_inter.es$d_av_ci_lb <- c(
+  ratings_cont.aov_emm_inter.es_val75_val25$ci_lower_d_av,
+  ratings_cont.aov_emm_inter.es_val75_deval75$ci_lower_d_av,
+  ratings_cont.aov_emm_inter.es_val75_deval25$ci_lower_d_av,
+  ratings_cont.aov_emm_inter.es_val25_deval75$ci_lower_d_av,
+  ratings_cont.aov_emm_inter.es_val25_deval25$ci_lower_d_av,
+  ratings_cont.aov_emm_inter.es_deval75_deval25$ci_lower_d_av
+)
+# ci upper bound
+ratings_cont.aov_emm_inter.es$d_av_ci_ub <- c(
+  ratings_cont.aov_emm_inter.es_val75_val25$ci_upper_d_av,
+  ratings_cont.aov_emm_inter.es_val75_deval75$ci_upper_d_av,
+  ratings_cont.aov_emm_inter.es_val75_deval25$ci_upper_d_av,
+  ratings_cont.aov_emm_inter.es_val25_deval75$ci_upper_d_av,
+  ratings_cont.aov_emm_inter.es_val25_deval25$ci_upper_d_av,
+  ratings_cont.aov_emm_inter.es_deval75_deval25$ci_upper_d_av
+)
+
+# table
+ratings_cont.aov_emm_inter.es |>
+  dplyr::rename(
+    se = SE,
+    t = t.ratio,
+    p = p.value,
+    p_fdr = p.value.fdr
+  ) |> 
+kableExtra::kbl(digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+### Pleasantness
+
+Analyses of pleasantness ratings during the rating task
+
+#### Descriptive statistics
+
+```{r stats_ratings_pleas_dstats}
+#| echo: false
+
+#----DATAFRAME
+df.pleas_dstats <- dstats_summary(
+  data = df.ratings,
+  group_vars = c("condition", "outprob"),
+  dv = "pleasantness"
+)
+
+
+#----TABLE
+kableExtra::kbl(df.pleas_dstats, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+#### Descriptive plot
+
+Plot pleasantness ratings by condition (valued vs. devalued) and reward probability (75% vs. 25%)
+
+```{r stats_ratings_pleas_plot}
+#| echo: false
+#| warning: false
+
+#----RAINCLOUD PlOT
+ratings_pleas.plot <- ggplot(
+  data = df.ratings,
+  aes(
+    x = interaction(factor(outprob, levels = c("75", "25")), factor(condition, levels = c("valued","devalued"))),
+    y = pleasantness,
+    color = factor(condition, levels = c("valued","devalued")),
+    fill = factor(condition, levels = c("valued","devalued"))
+  )
+) +
+  ggrain::geom_rain(
+    rain.side = "r",
+    boxplot.args = list(
+      color = "black",
+      linewidth = .75,
+      notch = TRUE,
+      outlier.shape = NA,
+      show.legend = FALSE
+    ),
+    boxplot.args.pos = list(
+      width = .2,
+      position = position_nudge(x = .3)
+    ),
+    point.args = list(
+      alpha = 1/3,
+      size = 2,
+      show.legend = FALSE
+    ),
+    point.args.pos = list(
+      position = position_jitter(
+        width = .1,
+        seed = seed
+      )
+    ),
+    violin.args = list(
+      alpha = .5,
+      color = NA,
+      adjust = 1.5,
+      quantiles = FALSE,
+      trim = FALSE
+    ),
+    violin.args.pos = list(
+      position = position_nudge(
+        x = c(
+          rep(.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2)
+        )
+      )
+    )
+  ) +
+  # geom_pointrange(
+  #   data = df.pleas_dstats,
+  #   aes(
+  #     y = mean,
+  #     ymin = ci95.lb,
+  #     ymax = ci95.ub
+  #   ),
+  #   stat = "identity",
+  #   color = "black",
+  #   linewidth = 1,
+  #   size = 1/5,
+  #   show.legend = FALSE
+  # ) +
+  geom_crossbar(
+    data = df.pleas_dstats,
+    aes(
+      y = mean,
+      ymin = ci95.lb,
+      ymax = ci95.ub
+    ),
+    stat = "identity",
+    color = "black",
+    alpha = 2/3,
+    width = .3,
+    show.legend = FALSE
+  ) +
+  labs(
+    x = "Slot machine value",
+    y = "Contingency rating"
+  ) +
+  labs(
+    x = "Slot machine value",
+    y = "Pleasantness rating"
+  ) +
+  guides(color = "none") +
+  scale_x_discrete(
+    labels = c("High", "Low", "High", "Low")
+  ) +
+  scale_y_continuous(
+    breaks = seq(0,100,25),
+    limits = c(0,100),
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = NULL,
+    begin = vir_begin,
+    end = vir_end,
+    option = vir_opt,
+    direction = -1,
+    aesthetics = c("color", "fill"),
+    labels = c("Valued", "Devalued")
+  ) +
+  coord_cartesian(clip = "off") +
+  plot.theme
+
+# print plot
+ratings_pleas.plot
+```
+
+#### Repeated-measures ANOVA
+
+Compute repeated-measures ANOVA with:
+
+-   pleasantness rating as the dependent variable
+
+-   reward probability (75% vs. 25%) and condition (valued vs. devalued) as within-participants factors
+
+<See Results, "Subjective valuation does not fully mirror behavioral extinction" (p. 10) of the manuscript>
+
+##### Model
+
+```{r stats_ratings_pleas_aov}
+#----RM ANOVA
+# RUN MODEL
+ratings_pleas.aov <- afex::aov_car(
+  pleasantness ~ outprob*condition + Error(participant_id/outprob*condition),
+  data = df.ratings,
+  anova_table = list(es = "pes")
+)
+ratings_pleas.aov
+
+# EFFECT SIZES
+ratings_pleas.aov_es <- effectsize::omega_squared(
+  ratings_pleas.aov,
+  ci = .90,
+  partial = TRUE,
+  alternative = "two.sided"
+)
+print(ratings_pleas.aov_es, digits = 3)
+```
+
+##### Residuals
+
+```{r stats_ratings_pleas_aov_resid}
+#| echo: false
+#| warning: false
+#| fig-width: 12
+#| fig-height: 9
+
+#----RESIDUALS
+# DATAFRAME
+df.ratings_pleas.aov_r <- data.frame(
+  resid = residuals(ratings_pleas.aov),
+  std_resid = scale(residuals(ratings_pleas.aov)),
+  fitted = fitted(ratings_pleas.aov),
+  outprob = df.ratings$outprob,
+  condition = df.ratings$condition
+)
+
+# PLOTS
+# histogram
+ratings_pleas.aov_r.hist <- ggplot(
+  data = df.ratings_pleas.aov_r,
+  aes(x = resid)
+) +
+  geom_histogram(
+    aes(y = after_stat(density)),
+    color = "black",
+    fill = NA
+  ) +
+  geom_density(
+    color = "dimgray",
+    fill = "dimgray",
+    alpha = 1/3
+  ) +
+  labs(
+    x = "Residuals",
+    y = "Density"
+  )
+
+# qq plot
+ratings_pleas.aov_r.qq <- ggplot(
+  data = df.ratings_pleas.aov_r,
+  aes(sample = resid)
+) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(
+    x = "Normal theoretical quantiles",
+    y = "Residuals"
+  )
+
+# scatterplot of residuals as f(fitted) - linear relationship
+ratings_pleas.aov_r.linear <- ggplot(
+  data = df.ratings_pleas.aov_r,
+  aes(
+    x = fitted, 
+    y = resid
+  )
+) +
+  geom_hline(
+    aes(yintercept = 0),
+    linetype = "dashed"
+  ) +
+  geom_point(
+    aes(
+      col = outprob,
+      shape = outprob
+    ),
+    alpha = 2/3
+  ) +
+  geom_smooth() +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    option = vir_opt2,,
+    direction = -1,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Fitted values",
+    y = "Residuals"
+  )
+
+# scatteplot of residuals as f(sqrt(abs(fitted))) - homogeneity of variances
+ratings_pleas.aov_r.homovar <- ggplot(
+  data = df.ratings_pleas.aov_r,
+  aes(
+    x = fitted,
+    y = sqrt(abs(std_resid))
+  )
+) +
+  geom_point(
+    aes(
+      col = condition,
+      shape = outprob
+    ),
+    alpha = 2/3
+  ) +
+  geom_smooth() +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Fitted values",
+    y = expression(sqrt(abs("Standardized residuals")))
+  )
+
+# boxplot of residuals by condition
+ratings_pleas.aov_r.cond <- ggplot(
+  data = df.ratings_pleas.aov_r,
+  aes(
+    x = condition,
+    y = resid,
+    color = condition
+  )
+) +
+  geom_boxplot(alpha = .5) +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Condition",
+    y = "Residuals"
+  ) 
+
+# boxplot of residuals by phase
+ratings_pleas.aov_r.prob <- ggplot(
+  data = df.ratings_pleas.aov_r,
+  aes(
+    x = outprob,
+    y = resid,
+    color = outprob
+  )
+) +
+  geom_boxplot(alpha = .5) +
+  labs(
+    x = "Phase",
+    y = "Residuals"
+  ) +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    option = vir_opt2,
+    direction = -1,
+    aesthetics = c("color", "fill")
+  )
+
+# print residual plots
+cowplot::plot_grid(
+  ratings_pleas.aov_r.hist,
+  ratings_pleas.aov_r.qq,
+  ratings_pleas.aov_r.linear,
+  ratings_pleas.aov_r.homovar,
+  ratings_pleas.aov_r.prob,
+  ratings_pleas.aov_r.cond
+)
+#-------------------------------------------------------------------------------
+# MODEL CHECK
+ratings_pleas.aov_check <- performance::check_model(ratings_pleas.aov)
+ratings_pleas.aov_check
+```
+
+##### Follow-up comparisons
+
+Compute follow-up comparisons and marginal means
+
+<See Table 2, p. 12>
+
+```{r stats_ratings_pleas_aov_cont}
+#----MAIN EFFECT OF REWARD PROBABILITY
+# EMMEANS
+ratings_pleas.aov_emm_outprob <- emmeans::emmeans(
+  ratings_pleas.aov,
+  specs = "outprob"
+)
+print(as.data.frame(ratings_pleas.aov_emm_outprob))
+
+
+#----MAIN EFFECT OF CONDITION
+# EMMEANS
+ratings_pleas.aov_emm_cond <- emmeans::emmeans(
+  ratings_pleas.aov,
+  specs = "condition"
+)
+print(as.data.frame(ratings_pleas.aov_emm_cond))
+
+
+#----INTERACTION OUTPROB*CONDITION
+# EMMEANS
+ratings_pleas.aov_emm_inter <- emmeans::emmeans(
+  ratings_pleas.aov,
+  ~ outprob*condition
+)
+print(as.data.frame(ratings_pleas.aov_emm_inter))
+
+# FOLLOW-UP COMPARISONS
+# unadjusted p-values
+ratings_pleas.aov_emm_inter_c <- emmeans::contrast(
+  ratings_pleas.aov_emm_inter,
+  method = "pairwise",
+  adjust = "none"
+)
+# adjusted p-values
+ratings_pleas.aov_emm_inter_c_fdr <- update(
+  ratings_pleas.aov_emm_inter_c,
+  adjust = "fdr"
+)
+
+# EFFECT SIZES
+# valued 75 vs. valued 25
+ratings_pleas.aov_emm_inter.es_val75_val25 <- cohen_d_ci(
+  x = df.ratings_wide$pleasantness_valued_75,
+  y = df.ratings_wide$pleasantness_valued_25,
+  paired = TRUE,
+  conf.level = .95
+)
+
+# valued 75 vs. devalued 75
+ratings_pleas.aov_emm_inter.es_val75_deval75 <- cohen_d_ci(
+  x = df.ratings_wide$pleasantness_valued_75,
+  y = df.ratings_wide$pleasantness_devalued_75,
+  paired = TRUE,
+  conf.level = .95
+)
+
+# valued 75 vs. devalued 25
+ratings_pleas.aov_emm_inter.es_val75_deval25 <- cohen_d_ci(
+  x = df.ratings_wide$pleasantness_valued_75,
+  y = df.ratings_wide$pleasantness_devalued_25,
+  paired = TRUE,
+  conf.level = .95
+)
+
+# valued 25 vs. devalued 75
+ratings_pleas.aov_emm_inter.es_val25_deval75 <- cohen_d_ci(
+  x = df.ratings_wide$pleasantness_valued_25,
+  y = df.ratings_wide$pleasantness_devalued_75,
+  paired = TRUE,
+  conf.level = .95
+)
+
+# valued 25 vs. devalued 25
+ratings_pleas.aov_emm_inter.es_val25_deval25 <- cohen_d_ci(
+  x = df.ratings_wide$pleasantness_valued_25,
+  y = df.ratings_wide$pleasantness_devalued_25,
+  paired = TRUE,
+  conf.level = .95
+)
+
+# devalued 75 vs. devalued 25
+ratings_pleas.aov_emm_inter.es_deval75_deval25 <- cohen_d_ci(
+  x = df.ratings_wide$pleasantness_devalued_75,
+  y = df.ratings_wide$pleasantness_devalued_25,
+  paired = TRUE,
+  conf.level = .95
+)
+
+# SUMMARY TABLE
+ratings_pleas.aov_emm_inter.es <- summary(ratings_pleas.aov_emm_inter_c)
+ratings_pleas.aov_emm_inter.es$p.value.fdr <- summary(ratings_pleas.aov_emm_inter_c_fdr)$p.value
+
+# Cohen's d_av
+ratings_pleas.aov_emm_inter.es$d_av <- c(
+  ratings_pleas.aov_emm_inter.es_val75_val25$d_av,
+  ratings_pleas.aov_emm_inter.es_val75_deval75$d_av,
+  ratings_pleas.aov_emm_inter.es_val75_deval25$d_av,
+  ratings_pleas.aov_emm_inter.es_val25_deval75$d_av,
+  ratings_pleas.aov_emm_inter.es_val25_deval25$d_av,
+  ratings_pleas.aov_emm_inter.es_deval75_deval25$d_av
+)
+# ci lower bound
+ratings_pleas.aov_emm_inter.es$d_av_ci_lb <- c(
+  ratings_pleas.aov_emm_inter.es_val75_val25$ci_lower_d_av,
+  ratings_pleas.aov_emm_inter.es_val75_deval75$ci_lower_d_av,
+  ratings_pleas.aov_emm_inter.es_val75_deval25$ci_lower_d_av,
+  ratings_pleas.aov_emm_inter.es_val25_deval75$ci_lower_d_av,
+  ratings_pleas.aov_emm_inter.es_val25_deval25$ci_lower_d_av,
+  ratings_pleas.aov_emm_inter.es_deval75_deval25$ci_lower_d_av
+)
+# ci upper bound
+ratings_pleas.aov_emm_inter.es$d_av_ci_ub <- c(
+  ratings_pleas.aov_emm_inter.es_val75_val25$ci_upper_d_av,
+  ratings_pleas.aov_emm_inter.es_val75_deval75$ci_upper_d_av,
+  ratings_pleas.aov_emm_inter.es_val75_deval25$ci_upper_d_av,
+  ratings_pleas.aov_emm_inter.es_val25_deval75$ci_upper_d_av,
+  ratings_pleas.aov_emm_inter.es_val25_deval25$ci_upper_d_av,
+  ratings_pleas.aov_emm_inter.es_deval75_deval25$ci_upper_d_av
+)
+
+# table
+ratings_pleas.aov_emm_inter.es |>
+  dplyr::rename(
+    se = SE,
+    t = t.ratio,
+    p = p.value,
+    p_fdr = p.value.fdr
+  ) |> 
+kableExtra::kbl(digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+## Post-learning behavior
+
+### Descriptive plot
+
+Combined plot illustrating choice rate during the relative preference task and contingency and pleasantness ratings during the rating task as a function of condition (valued vs. devalued) and reward probability (75% vs. 25%)
+
+<See Figure 3, p. 11>
+
+```{r stats_post_beh_plot}
+#| echo: false
+#| warning: false
+#| fig-width: 12
+#| fig-height: 9
+
+#----COMBINED PLOT
+# LEGEND
+cond.plot_legend <- cowplot::get_legend(
+  ratings_cont.plot + 
+    theme(
+      legend.justification = "center",
+      legend.position = "top"
+    )
+)
+
+# CHOICE RATE
+# title
+pref.plot_combo_title <- cowplot::ggdraw() +
+  cowplot::draw_label(
+    "Relative preference task",
+    fontface = "bold",
+    size = 16,
+    hjust = 0.4
+  )
+# relative preference task
+pref.plot_combo <- pref.plot + 
+  theme(
+    axis.title.x = element_text(color = "transparent"),
+    legend.position = "none",
+    plot.margin = unit(c(1, 1.25, 1, 1), "lines")
+  )
+# remove notch > max
+pref.plot_combo_build <- ggplot_build(pref.plot_combo)
+pref.plot_combo_build$data[[2]]$notchupper[1] <- pref.plot_combo_build$data[[2]]$upper[1]
+pref.plot_combo_build$data[[2]]$notchupper[3] <- pref.plot_combo_build$data[[2]]$upper[3]
+pref.plot_combo_ggtable <- ggplot_gtable(pref.plot_combo_build)
+pref.plot_combo2 <- ggplotify::as.ggplot(pref.plot_combo_ggtable)
+# cowplot
+pref.plot_combo_cow <- cowplot::plot_grid(
+  pref.plot_combo_title,
+  cowplot::plot_grid(
+    pref.plot_combo2,
+    labels = "A",
+    label_size = 24
+  ),
+  ncol = 1,
+  rel_heights = c(.1,1)
+)
+
+# TASK RATINGS
+# combined contingency and pleasantness
+ratings.plot_title <- cowplot::ggdraw() +
+  cowplot::draw_label(
+    "Rating task",
+    fontface = "bold",
+    size = 16,
+    hjust = 0.4
+  )
+ratings.plot <- cowplot::plot_grid(
+  ratings_cont.plot + 
+    theme(
+      legend.position = "none",
+      plot.margin = unit(c(1, 1.25, 1, 1), "lines")
+    ),
+  ratings_pleas.plot + 
+    theme(
+      axis.title.x = element_text(color = "transparent"),
+      legend.position = "none",
+      plot.margin = unit(c(1, 1.25, 1, 1), "lines")
+    ),
+  labels = c("B", "C"),
+  label_size = 24
+)
+ratings.plot_combo <- cowplot::plot_grid(
+  ratings.plot_title,
+  ratings.plot,
+  ncol = 1,
+  rel_heights = c(.1,1)
+)
+
+# PLOT CHOICE RATE DURING RELATIVE PREFERENCE TASK + CONTINGENCY & PLEASANTNESS RATINGS
+beh_post.plot <- cowplot::plot_grid(
+  cowplot::plot_grid(
+    cond.plot_legend,
+    nrow = 1
+  ),
+  cowplot::plot_grid(
+    pref.plot_combo_cow,
+    ratings.plot_combo,
+    hjust = 0,
+    vjust = 1,
+    align = "hv",
+    axis = "tlbr",
+    rel_widths = c(.5,1)
+  ),
+  nrow = 2,
+  rel_heights = c(.05,1)
+)
+beh_post.plot
+```

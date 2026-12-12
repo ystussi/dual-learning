@@ -1,0 +1,4263 @@
+---
+title: "DUPALE - BEHAVIOR: CHOICE-BASED EXTINCTION TASK ANALYSIS"
+
+date: last-modified
+
+author: 
+  - name: "Yoann Stussi"
+    orcid: 0000-0002-8601-6737
+    affiliations:
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+      - name: "Department of Psychology, FPSE, University of Geneva"
+  - name: "Yvain Tisserand"
+    orcid: 0000-0001-9027-6497
+    affiliations:
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+  - name: "Maël Lebreton"
+    orcid: 0000-0002-2071-4890
+    affiliations:
+      - name: "Paris-Jourdan Sciences Économiques UMR8545, CNRS & Paris School of Economics"
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+  - name: "Stefano Palminteri"
+    orcid: 0000-0001-5768-6646
+    affiliations:
+      - name: "Département d’Études Cognitives, Ecole Normale Supérieure, Université de Recherche Paris Sciences et Lettres"
+      - name: "Laboratoire de Neurosciences Cognitives et Computationnelles, Institut National de la Santé et de la Recherche Médicale"
+  - name: "Eva R. Pool"
+    orcid: 0000-0001-5929-1007
+    affiliations:
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+      - name: "Department of Psychology, FPSE, University of Geneva"
+
+execute: 
+  echo: true
+  message: false
+  cache: true
+  
+format:
+  html:
+    self-contained: true
+    keep_md: true
+    toc: true
+    toc-depth: 7
+    fig-width: 9
+    fig-height: 6
+    fig-retina: 1
+    fig-align: center
+    dip: 600
+---
+
+Code for data analysis and visualization of choice behavior during the choice-based extinction task for the project "Computational signatures of extinction trajectories in choice behavior"
+
+<!----------------------------------------------------------------------------->
+
+***
+# **SETUP**
+***
+
+## Packages
+
+Load the libraries necessary for analysis and plotting
+
+```{r packages}
+#----PACMAN PACKAGE
+if (!require(pacman)) {
+  install.packages("pacman")
+  library(pacman)
+}
+pacman::p_load(
+  here,
+  knitr,
+  rmarkdown,
+  kableExtra,
+  utils,
+  devtools,
+  tidyverse,
+  broom,
+  cowplot, 
+  GGally, 
+  lattice, 
+  ggrain,
+  ggpubr,
+  lme4, 
+  lmerTest, 
+  emmeans, 
+  car, 
+  glmtoolbox,
+  optimx, 
+  dfoptim,
+  parameters,
+  r2glmm, 
+  effectsize,
+  performance,
+  zoo
+)
+```
+
+## R and knitr setup
+
+Define global knitr options and set project root for reproducible file paths
+
+```{r setup}
+# global knitr default options
+knitr::opts_chunk$set(
+  cache.lazy = FALSE,
+  dev = "png", 
+  dev.args = list(png = list(type = "cairo-png"))
+)
+
+# set project root
+here::i_am("code/analysis/01_beh/task-learn/dupale_exp1_task-learn_beh.qmd")
+```
+
+## Session information
+
+Print the session information
+
+```{r sessionInfo}
+utils::sessionInfo()
+```
+
+## Aesthetics
+
+Define the general aesthetics for the plots (plot theme)
+
+```{r plot_theme}
+#----PLOT THEME
+plot.theme <- theme_classic(
+  base_size = 16, 
+  base_family = "Helvetica"
+) + 
+  theme(
+    strip.text.x = element_text(face = "bold"), 
+    strip.background = element_blank(),
+    legend.justification = c(1,1), 
+    legend.position = "right",
+    legend.text = element_text(size = 14),
+    axis.title.x = element_text(size = 16, face = "bold"),
+    axis.title.y = element_text(size = 16, face = "bold"),
+    axis.text.x = element_text(size = 14),
+    axis.text.y = element_text(size = 14)
+  )
+
+
+#----VIRIDIS OPTIONS
+vir_begin = .25
+vir_end = .75
+vir_opt = "mako"
+vir_opt2 = "magma"
+```
+
+## Parameters
+
+Define seed for rng and set data exclusion
+
+```{r param}
+#----REPRODUCIBILITY IN RANDOM SAMPLING AND SIMULATIONS
+# SEED
+seed = 1414
+
+
+#----DATA EXCLUSION
+# PARTICIPANTS
+# exclude participants with failed attention checks
+exclusion = TRUE
+```
+
+<!----------------------------------------------------------------------------->
+
+***
+# **DIRECTORIES, DATA FILES, & FUNCTIONS**
+***
+
+## Directories
+
+Define the different directories where the data files are located
+
+```{r dir}
+#----SET WORKING DIRECTORY
+dir.home <- here::here()
+
+
+#----DIRECTORIES
+dir.code <- file.path(dir.home, "code", "analysis", "01_beh", "task-learn")
+dir.fun <- file.path(dir.home, "code", "fun")
+dir.data <- file.path(dir.home, "data")
+```
+
+## Files
+
+List the data file(s) from the data directory
+
+```{r files}
+#----LIST FILES
+# BEHAVIOR DURING CHOICE-BASED EXTINCTION TASK
+file.learn <- list.files(
+  path = dir.data, 
+  pattern = "*task-learn.tsv",
+  full.names = TRUE,
+  recursive = TRUE
+)
+
+# PARTICIPANT FILE
+file.participant <- list.files(
+  path = dir.data,
+  pattern = "participants.tsv",
+  full.names = TRUE,
+  recursive = TRUE
+)
+```
+
+## Functions
+
+Source custom-made functions
+
+```{r fun}
+#----STATS
+# SUMMARY STATISTICS
+source(file.path(dir.fun, "stats", "dstats_summary.R")) # R function to compute summary statistics
+```
+
+<!----------------------------------------------------------------------------->
+
+***
+# **DATAFRAMES**
+***
+
+## Load and compile data
+
+Load and compile data files in a data frame
+
+```{r df}
+#----LOAD DATA
+# BEHAVIOR
+# choice-based extinction task
+df.learn_all <- readr::read_tsv(
+  file.learn,
+  show_col_types = FALSE,
+  na = "n/a"
+) |> 
+  # add switch behavior
+  dplyr::group_by(participant_id) |> 
+  dplyr::arrange(trial_cond_count, .by_group = TRUE) |> 
+  dplyr::mutate(
+    # stage 1 last choice
+    stage1_last_choice = if_else(
+      casino_door == 0,
+      lag(zoo::na.locf(if_else(casino_door == 0, stage1_enter, NA_integer_), na.rm = FALSE)),
+      lag(zoo::na.locf(if_else(casino_door == 1, stage1_enter, NA_integer_), na.rm = FALSE))
+    ),
+    # stage 1 switch behavior
+    stage1_switch = case_when(
+      !is.na(stage1_last_choice) & stage1_enter != stage1_last_choice ~ 1,
+      !is.na(stage1_last_choice) & stage1_enter == stage1_last_choice ~ 0,
+      TRUE ~ NA_integer_
+    ),
+    # stage 2 last choice
+    stage2_last_choice = if_else(
+      casino_door == 0,
+      lag(zoo::na.locf(if_else(casino_door == 0, stage2_choice_optimal, NA_integer_), na.rm = FALSE)),
+      lag(zoo::na.locf(if_else(casino_door == 1, stage2_choice_optimal, NA_integer_), na.rm = FALSE))
+    ),
+    # stage 2 switch behavior
+    stage2_switch = case_when(
+      !is.na(stage2_last_choice) & stage2_choice_optimal != stage2_last_choice ~ 1,
+      !is.na(stage2_last_choice) & stage2_choice_optimal == stage2_last_choice ~ 0,
+      TRUE ~ NA_integer_
+    )
+  )|> 
+  dplyr::select(-c(stage1_last_choice, stage2_last_choice)) |> 
+  dplyr::relocate(stage1_switch, .after = stage1_enter) |> 
+  dplyr::relocate(stage2_switch, .after = stage2_slot_choice) |> 
+  dplyr::ungroup()
+
+# PARTICIPANTS
+df.participant <- readr::read_tsv(
+  file.participant,
+  show_col_types = FALSE,
+  na = "n/a"
+) |> 
+  dplyr::mutate(
+    excl_attcheck = dplyr::case_when(
+      is.na(task_attcheck_acc) | is.na(quest_attcheck_acc) ~ 1,
+      task_attcheck_acc == 0 | quest_attcheck_acc == 0 ~ 1,         
+      TRUE ~ 0                                                      
+    )
+  )
+
+
+#----JOIN DATAFRAMES
+df.learn_all <- dplyr::left_join(
+  df.learn_all,
+  df.participant |> dplyr::select(participant_id, quest_attcheck_acc, quest_time, excl_attcheck),
+  by = "participant_id"
+)
+```
+
+## Aggregated dataframes
+
+Compute aggregated dataframes
+
+```{r df_agg}
+#----AGGREGATED DATAFRAMES
+# CHOICE-BASED EXTINCTION TASK
+# by phase * condition
+df.learn_agg_all <- df.learn_all |>
+  dplyr::group_by(participant_id, phase, condition) |>
+  dplyr::summarize(
+    stage1_enter = mean(stage1_enter, na.rm = TRUE),
+    stage2_choice_optimal = mean(stage2_choice_optimal, na.rm = TRUE),
+    stage1_switch = mean(stage1_switch, na.rm = TRUE),
+    stage2_switch = mean(stage2_switch, na.rm = TRUE),
+    task_attcheck_acc = first(task_attcheck_acc, na_rm = TRUE),
+    quest_attcheck_acc = first(quest_attcheck_acc, na_rm = TRUE),
+    excl_attcheck = first(excl_attcheck, na_rm = TRUE)
+  )
+
+# by block * condition
+df.learn_block_agg_all <- df.learn_all |>
+  dplyr::group_by(participant_id, block, condition) |>
+  dplyr::summarize(
+    stage1_enter = mean(stage1_enter, na.rm = TRUE),
+    stage2_choice_optimal = mean(stage2_choice_optimal, na.rm = TRUE),
+    stage1_switch = mean(stage1_switch, na.rm = TRUE),
+    stage2_switch = mean(stage2_switch, na.rm = TRUE),
+    task_attcheck_acc = first(task_attcheck_acc, na_rm = TRUE),
+    quest_attcheck_acc = first(quest_attcheck_acc, na_rm = TRUE),
+    excl_attcheck = first(excl_attcheck, na_rm = TRUE)
+  )
+
+# CHOICE-BASED EXTINCTION TASK RATINGS
+df.learn_ratings_all <- df.learn_all |> 
+  dplyr::select(participant_id, task_difficulty:task_importance, excl_attcheck) |> 
+  dplyr::group_by(participant_id) |> 
+  dplyr::summarize(
+    task_difficulty = first(task_difficulty, na_rm = TRUE),
+    task_engagement = first(task_engagement, na_rm = TRUE),
+    task_importance = first(task_importance, na_rm = TRUE),
+    excl_attcheck = first(excl_attcheck, na_rm = TRUE),
+    .groups = "drop"
+  ) |> 
+  tidyr::pivot_longer(
+    cols = starts_with("task_"),
+    names_to = "scale",
+    values_to = "rating"
+  ) |> 
+  dplyr::mutate(
+    scale = str_remove(scale, "task_")
+  )
+```
+
+## Data exclusion
+
+Determine whether to exclude participants who failed attention checks during the choice-based extinction task and/or the questionnaires
+
+```{r df_exclusion}
+#----DATA EXCLUSION
+# DATAFRAME LIST
+dfs <- list(
+  learn = df.learn_all,
+  learn_agg = df.learn_agg_all,
+  learn_block_agg = df.learn_block_agg_all,
+  learn_ratings = df.learn_ratings_all
+)
+
+# DETERMINE EXCLUSION
+if (exclusion == TRUE) {
+  # exclude participants who failed attention checks
+  dfs <- purrr::map(
+    dfs,
+    ~ dplyr::filter(.x, excl_attcheck == 0)
+  )
+}
+
+# ASSIGN DATAFRAMES
+# trial-by-trial dataframe
+df.learn <- dfs$learn
+
+# aggregated dataframe
+# by phase * condition
+df.learn_agg <- dfs$learn_agg
+# by block * condition
+df.learn_block_agg <- dfs$learn_block_agg
+
+# task ratings
+df.learn_ratings <- dfs$learn_ratings
+```
+
+<!----------------------------------------------------------------------------->
+
+***
+# **STATISTICAL ANALYSES**
+***
+
+## Preliminaries to analysis
+
+Set sum-to-zero convention for effect weights
+
+```{r stats_pre_contrast_setup}
+options(contrasts = c("contr.sum", "contr.poly"))
+```
+
+Define data factors
+
+```{r stats_pre_data_factors}
+#----CHOICE-BASED EXTINCTION TASK
+# TRIAL-BY-TRIAL DATAFRAME
+df.learn <- df.learn |>
+  dplyr::mutate(
+    participant_id = factor(participant_id),
+    condition = factor(condition, levels = c("valued", "devalued")),
+    block = factor(block)
+  )
+
+# AGGREGATED DATAFRAMES
+# by condition
+df.learn_agg <- df.learn_agg |>
+  dplyr::mutate(
+    participant_id = factor(participant_id),
+    condition = factor(condition, levels = c("valued", "devalued"))
+  )
+
+# by block
+df.learn_block_agg <- df.learn_block_agg |>
+  dplyr::mutate(
+    participant_id = factor(participant_id),
+    condition = factor(condition, levels = c("valued", "devalued")),
+    block = factor(block)
+  )
+```
+
+## Choice behavior
+
+Analyses of choice behavior during the choice-based extinction task:
+
+- Stage 1: enter decision (enter vs. pass)
+
+- Stage 2: choice of high-value option (high vs. low reward probability)
+
+
+### Stage 1: enter decisions
+
+#### Descriptive statistics
+
+```{r stats_learn_stage1_enter_dstats_df}
+#| echo: false
+
+#----STAGE 1: ENTER DECISIONS
+# DATAFRAMES
+# by trial*condition
+# all participants
+df.enter_t_dstats_all <- dstats_summary(
+  data = df.learn_all,
+  group_vars = c("trial_cond_count", "condition", "excl_attcheck"),
+  dv = "stage1_enter"
+)
+# without excluded participants (if exclusion == TRUE)
+df.enter_t_dstats <- dstats_summary(
+  data = df.learn,
+  group_vars = c("trial_cond_count", "condition"),
+  dv = "stage1_enter"
+)
+
+# by phase*condition
+# all participants
+df.enter_dstats_all <- dstats_summary(
+  data = df.learn_agg_all,
+  group_vars = c("phase", "condition", "excl_attcheck"),
+  dv = "stage1_enter"
+)
+# without excluded participants (if exclusion == TRUE)
+df.enter_dstats <- dstats_summary(
+  data = df.learn_agg,
+  group_vars = c("phase", "condition"),
+  dv = "stage1_enter"
+)
+
+# by block*condition
+# all participants
+df.enter_block_dstats_all <- dstats_summary(
+  data = df.learn_block_agg_all,
+  group_vars = c("block", "condition", "excl_attcheck"),
+  dv = "stage1_enter"
+)
+# without excluded participants (if exclusion == TRUE)
+df.enter_block_dstats <- dstats_summary(
+  data = df.learn_block_agg,
+  group_vars = c("block", "condition"),
+  dv = "stage1_enter"
+)
+```
+
+##### By phase and condition
+
+Table of descriptive statistics for stage 1 enter decisions across phases (acquisition vs. extinction) and condition (valued vs. (to-be-)devalued casino)
+
+```{r stats_learn_stage1_enter_dstats_tab_phasecond}
+#| echo: false
+
+kableExtra::kbl(df.enter_dstats_all, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+##### By block and condition
+
+Table of descriptive statistics for stage 1 enter decisions across block (1-4) and condition (valued vs. (to-be-)devalued casino)
+
+```{r stats_learn_stage1_enter_dstats_tab_blockcond}
+#| echo: false
+
+kableExtra::kbl(df.enter_block_dstats_all, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+#### Descriptive plots
+
+##### Trial-by-trial by condition
+
+Plot average proportion of stage 1 enter decisions by condition (valued vs. (to-be-)devalued casino) across trials
+
+```{r stats_learn_stage1_enter_plot_trial}
+#| echo: false
+
+# CONDITION*TRIAL
+enter_condtrial.plot <- ggplot(
+  data = df.enter_t_dstats, 
+  aes(
+    x = trial_cond_count, 
+    y = mean,
+    color = condition,
+    fill = condition
+  )
+) +
+  geom_vline(
+    xintercept = 60,
+    linetype = "dashed"
+  ) +
+  geom_ribbon(
+    aes(
+      ymin = mean - sem,
+      ymax = mean + sem
+    ),
+    alpha = .2,
+    color = NA
+  ) +
+  geom_line(
+    linewidth = 1.25,
+    alpha = .75
+  ) +
+  labs(
+    x = "Trial", 
+    y = "Proportion of enter choice"
+  ) +
+  guides(fill = "none") +
+  scale_x_continuous(
+    breaks = seq(0,120,10),
+    limits = c(0,120),
+    expand = c(0,0)
+  ) +
+  scale_y_continuous(
+    breaks = seq(0,1,.2), 
+    #limits = c(0,1), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = NULL, 
+    begin = vir_begin, 
+    end = vir_end,
+    option = vir_opt,
+    direction = -1,
+    aesthetics = c("color", "fill"),
+    labels = c("Valued", "Devalued")
+  ) +
+  annotate(
+    "text",
+    x = c(30, 90),
+    y = -.1175,
+    label = c("Acquisition", "Extinction"),
+    fontface = "plain",
+    size = 6
+  ) +
+  plot.theme + 
+  theme(
+    axis.title.x = element_text(margin = margin(t = 25)),
+    plot.margin = unit(c(1, 1, 2, 1), "lines")
+  ) +
+  coord_cartesian(clip = "off", ylim = c(0,1))
+enter_condtrial.plot
+```
+
+##### By phase and condition
+
+Plot average proportion of stage 1 enter decisions by condition (valued vs. (to-be-)devalued casino) and phase (acquisition vs. extinction)
+
+```{r stats_learn_stage1_enter_plot_condphase}
+#| echo: false
+#| warning: false
+
+#----RAINCLOUD PLOTS
+# PHASE*CONDITION
+enter_condphase.plot <- ggplot(
+  data = df.learn_agg,
+  aes(
+    x = condition,
+    y = stage1_enter,
+    color = condition,
+    fill = condition
+  )
+) +
+  ggrain::geom_rain(
+    rain.side = "f",
+    id.long.var = "participant_id",
+    boxplot.args = list(
+      color = "black",
+      linewidth = .75,
+      notch = TRUE,
+      outlier.shape = NA,
+      show.legend = FALSE
+    ),
+    boxplot.args.pos = list(
+      width = .2,
+      position = position_nudge(x = c(-.3, .3))
+    ),
+    line.args = list(
+      alpha = .1,
+      color = "dimgray",
+      linewidth = 2/3
+    ),
+    line.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    point.args = list(
+      alpha = 1/3,
+      size = 2,
+      show.legend = FALSE
+    ),
+    point.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    violin.args = list(
+      alpha = .5,
+      color = NA,
+      adjust = 1.5,
+      quantiles = FALSE,
+      trim = FALSE
+    ),
+    violin.args.pos = list(
+      position = position_nudge(
+        x = c(
+          rep(-.3,256*2), 
+          rep(-.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2)
+        )
+      )
+    )
+  ) +
+  geom_crossbar(
+    data = df.enter_dstats,
+    aes(
+      y = mean,
+      ymin = ci95.lb,
+      ymax = ci95.ub
+    ),
+    stat = "identity",
+    color = "black",
+    alpha = 2/3,
+    width = .3,
+    show.legend = FALSE
+  ) +
+  facet_grid(
+    ~ phase, 
+    labeller = labeller(
+      phase = c(
+        acquisition = "Acquisition", 
+        extinction = "Extinction"
+      )
+    ),
+    switch = "x"
+  ) +
+  labs(
+    x = "Phase", 
+    y = "Proportion of enter choice"
+  ) +
+  guides(color = "none") +
+  scale_y_continuous(
+    breaks = seq(0,1,.2), 
+    limits = c(0,1), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = NULL, 
+    begin = vir_begin, 
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill"),
+    labels = c("Valued", "Devalued")
+  ) +
+  plot.theme +   
+  theme(
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    strip.placement = "outside", 
+    strip.text.x = element_text(size = 16, face = "plain"),
+    strip.switch.pad.grid = unit(0.5, "cm")
+  ) +
+  coord_cartesian(clip = "off")
+enter_condphase.plot
+```
+
+##### By block and condition
+
+Plot average proportion of stage 1 enter decisions by condition (valued vs. (to-be-)devalued casino) and block (1-4)
+
+```{r stats_learn_stage1_enter_plot_condblock}
+#| echo: false
+#| warning: false
+
+# BLOCK*CONDITION
+enter_condblock.plot <- ggplot(
+  data = df.learn_block_agg,
+  aes(
+    x = condition,
+    y = stage1_enter,
+    color = condition,
+    fill = condition
+  )
+) +
+  ggrain::geom_rain(
+    rain.side = "f",
+    id.long.var = "participant_id",
+    boxplot.args = list(
+      color = "black",
+      linewidth = .75,
+      notch = TRUE,
+      outlier.shape = NA,
+      show.legend = FALSE
+    ),
+    boxplot.args.pos = list(
+      width = .2,
+      position = position_nudge(x = c(-.3, .3))
+    ),
+    line.args = list(
+      alpha = .1,
+      color = "dimgray",
+      linewidth = 2/3
+    ),
+    line.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    point.args = list(
+      alpha = 1/3,
+      size = 2,
+      show.legend = FALSE
+    ),
+    point.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    violin.args = list(
+      alpha = .5,
+      color = NA,
+      adjust = 1.5,
+      quantiles = FALSE,
+      trim = FALSE
+    ),
+    violin.args.pos = list(
+      position = position_nudge(
+        x = c(
+          rep(-.3,256*2), 
+          rep(-.3,256*2),
+          rep(-.3,256*2), 
+          rep(-.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2)
+        )
+      )
+    )
+  ) +
+  geom_crossbar(
+    data = df.enter_block_dstats,
+    aes(
+      y = mean,
+      ymin = ci95.lb,
+      ymax = ci95.ub
+    ),
+    stat = "identity",
+    color = "black",
+    alpha = 2/3,
+    width = .3,
+    show.legend = FALSE
+  ) +
+  facet_grid(
+    ~ block, 
+    labeller = labeller(
+      block = c(
+        block1 = "Block 1", 
+        block2 = "Block 2",
+        block3 = "Block 3",
+        block4 = "Block 4"
+      )
+    ),
+    switch = "x"
+  ) +
+  labs(
+    x = "Block", 
+    y = "Proportion of enter choice"
+  ) +
+  guides(color = "none") +
+  scale_y_continuous(
+    breaks = seq(0,1,.2), 
+    limits = c(0,1), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = NULL, 
+    begin = vir_begin, 
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill"),
+    labels = c("Valued", "Devalued")
+  ) +
+  plot.theme +   
+  theme(
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    strip.placement = "outside", 
+    strip.text.x = element_text(size = 16, face = "plain")
+  ) +
+  coord_cartesian(clip = "off")
+enter_condblock.plot
+```
+
+#### Generalized mixed-effects logistic regression
+
+Compute generalized mixed-effects logistic regression (GLME) to estimate participant-specific (conditional) effects with:
+
+-   stage-1 enter choices as the dependent variable
+
+-   phase (acquisition vs. extinction) and condition (valued vs.
+devalued) as fixed effects
+
+-   random intercepts for participants and by-participant random slopes
+for the interaction between phase and condition as random effects
+
+<See Results, "Extinction trajectories in choice behavior" (pp. 5-7) of the manuscript>
+
+##### Model
+
+```{r stats_learn_stage1_enter_glmer}
+#----GLME MODEL
+# RUN MODEL
+enter.glmer <- lme4::glmer(
+  stage1_enter ~ phase*condition + (phase*condition|participant_id),
+  data = df.learn,
+  family = binomial(link = "logit"),
+  control = glmerControl(
+    optimizer = "bobyqa",
+    optCtrl = list(maxfun = 1e6)
+  )
+)
+
+# summary
+enter.glmer_sum <- summary(enter.glmer)
+enter.glmer_sum
+
+# parameters
+enter.glmer_param <- parameters::model_parameters(
+  enter.glmer,
+  exponentiate = TRUE
+)
+enter.glmer_param
+
+# icc
+performance::icc(enter.glmer)
+
+# performance
+enter.glmer_perf <- performance::model_performance(
+  enter.glmer,
+  max.overlaps = 1e6
+)
+enter.glmer_perf
+
+# ANOVA (TYPE-II)
+enter.glmer_aov <- car::Anova(
+  enter.glmer,
+  type = "II"
+)
+# table
+kableExtra::kbl(enter.glmer_aov, digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+
+# EFFECT SIZES
+enter.glmer_r2 <- r2glmm::r2beta(
+  enter.glmer,
+  method = "sgv"
+)
+enter.glmer_r2
+```
+
+##### Residuals
+
+```{r stats_learn_stage1_enter_glmer_resid}
+#| echo: false
+#| fig-width: 12
+#| fig-height: 9
+
+#----RESIDUALS
+# DATAFRAME
+df.enter.glmer_r <- data.frame(
+  resid = residuals(enter.glmer),
+  std_resid = scale(residuals(enter.glmer)),
+  fitted = fitted(enter.glmer),
+  fitted_logit = (log(fitted.values(enter.glmer)/(1-fitted.values(enter.glmer)))),
+  phase = df.learn$phase,
+  condition = df.learn$condition
+)
+
+# FIXED EFFECTS
+# histogram
+enter.glmer_r.hist <- ggplot(
+  data = df.enter.glmer_r,
+  aes(x = resid)
+) +
+  geom_histogram(
+    aes(y = after_stat(density)),
+    color = "black",
+    fill = NA
+  ) +
+  geom_density(
+    color = "dimgray",
+    fill = "dimgray",
+    alpha = 1/3
+  ) +
+  labs(
+    x = "Residuals",
+    y = "Density"
+  )
+
+# qq plot
+enter.glmer_r.qq <- ggplot(
+  data = df.enter.glmer_r,
+  aes(sample = resid)
+) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(
+    x = "Normal theoretical quantiles",
+    y = "Residuals"
+  )
+
+# scatterplot of residuals as f(fitted) - linear relationship
+enter.glmer_r.linear <- ggplot(
+  data = df.enter.glmer_r,
+  aes(
+    x = fitted, 
+    y = resid
+  )
+) +
+  geom_hline(
+    aes(yintercept = 0),
+    linetype = "dashed"
+  ) +
+  geom_point(
+    aes(
+      col = condition,
+      shape = phase
+    ),
+    alpha = 2/3
+  ) +
+  geom_smooth() +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Fitted values",
+    y = "Residuals"
+  )
+
+# scatteplot of residuals as f(sqrt(abs(fitted))) - homogeneity of variances
+enter.glmer_r.homovar <- ggplot(
+  data = df.enter.glmer_r,
+  aes(
+    x = fitted,
+    y = sqrt(abs(std_resid))
+  )
+) +
+  geom_point(
+    aes(
+      col = condition,
+      shape = phase
+    ),
+    alpha = 2/3
+  ) +
+  geom_smooth() +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Fitted values",
+    y = expression(sqrt(abs("Standardized residuals")))
+  )
+
+# boxplot of residuals by condition
+enter.glmer_r.cond <- ggplot(
+  data = df.enter.glmer_r,
+  aes(
+    x = condition,
+    y = resid,
+    color = condition
+  )
+) +
+  geom_boxplot(alpha = .5) +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Condition",
+    y = "Residuals"
+  ) 
+
+# boxplot of residuals by phase
+enter.glmer_r.phase <- ggplot(
+  data = df.enter.glmer_r,
+  aes(
+    x = phase,
+    y = resid,
+  )
+) +
+  geom_boxplot(alpha = .5) +
+  labs(
+    x = "Phase",
+    y = "Residuals"
+  ) 
+
+# show residual plots
+cowplot::plot_grid(
+  enter.glmer_r.hist,
+  enter.glmer_r.qq,
+  enter.glmer_r.linear,
+  enter.glmer_r.homovar,
+  enter.glmer_r.cond,
+  enter.glmer_r.phase
+)
+#-------------------------------------------------------------------------------
+# RANDOM EFFECTS
+enter.glmer_r.ranef <- lattice::dotplot(
+  ranef(
+    enter.glmer,
+    condVar = TRUE
+  )
+)
+enter.glmer_r.ranef
+#-------------------------------------------------------------------------------
+# MODEL CHECK
+enter.glmer_check <- performance::check_model(enter.glmer)
+enter.glmer_check
+```
+
+##### Follow-up comparisons
+
+Compute follow-up comparisons and marginal means
+
+<See Table 1, p. 7>
+
+```{r stats_learn_stage1_enter_glmer_cont}
+#----MAIN EFFECT OF PHASE
+# EMMEANS
+enter.glmer_emm_phase <- emmeans::emmeans(
+  enter.glmer,
+  specs = "phase",
+  type = "response"
+)
+enter.glmer_emm_phase
+
+
+#----MAIN EFFECT OF CONDITION
+# EMMEANS
+enter.glmer_emm_cond <- emmeans::emmeans(
+  enter.glmer,
+  specs = "condition",
+  type = "response"
+)
+enter.glmer_emm_cond
+
+
+#----PLANNED CONTRASTS FOR INTERACTION PHASE*CONDITION
+# EMMEANS
+enter.glmer_emm_inter <- emmeans::emmeans(
+  enter.glmer,
+  ~ phase*condition,
+  type = "response"
+)
+enter.glmer_emm_inter
+
+# FOLLOW-UP COMPARISONS
+#----pairwise
+# unadjusted p-values
+enter.glmer_emm_inter_c <- emmeans::contrast(
+  enter.glmer_emm_inter,
+  method = "pairwise",
+  infer = TRUE,
+  adjust = "none"
+)
+# adjusted p-values
+enter.glmer_emm_inter_c_fdr <- update(
+  enter.glmer_emm_inter_c,
+  adjust = "fdr"
+)
+#----revpairwise
+# unadjusted p-values
+enter.glmer_emm_inter_c_rev <- emmeans::contrast(
+  enter.glmer_emm_inter,
+  method = "revpairwise",
+  infer = TRUE,
+  adjust = "none"
+)
+# adjusted p-values
+enter.glmer_emm_inter_c_rev_fdr <- update(
+  enter.glmer_emm_inter_c_rev,
+  adjust = "fdr"
+)
+
+#----summary
+# pairwise
+enter.glmer_emm_inter_c.es <- summary(enter.glmer_emm_inter_c) |>
+  dplyr::mutate(
+    # adjusted p-values
+    p.value.fdr = summary(enter.glmer_emm_inter_c_fdr)$p.value
+  ) |> 
+  dplyr::select(-null) |> 
+  dplyr::relocate(asymp.LCL:asymp.UCL, .after = last_col())
+# reverse contrasts
+enter.glmer_emm_inter_c.es_rev <- summary(enter.glmer_emm_inter_c_rev) |>
+  dplyr::mutate(
+    # adjusted p-values
+    p.value.fdr = summary(enter.glmer_emm_inter_c_rev_fdr)$p.value
+  ) |> 
+  dplyr::select(-null) |> 
+  dplyr::relocate(asymp.LCL:asymp.UCL, .after = last_col())
+# contrasts for table
+enter.glmer_emm_inter_c.es_tab <- dplyr::bind_rows(
+  enter.glmer_emm_inter_c.es_rev |>
+    dplyr::filter(contrast == "extinction valued / acquisition valued"),
+  enter.glmer_emm_inter_c.es |>
+    dplyr::filter(contrast != "acquisition valued / extinction valued")
+)
+
+# table
+enter.glmer_emm_inter_c.es_tab |>
+  dplyr::rename(
+    se = SE,
+    z = z.ratio,
+    p = p.value,
+    p_fdr = p.value.fdr,
+    odds_ratio = odds.ratio,
+    or_ci_lb = asymp.LCL,
+    or_ci_ub = asymp.UCL
+  ) |> 
+kableExtra::kbl(digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+#### Generalized estimating equations
+
+Compute generalized estimating equations (GEE) to assess robustness and generalizability of the findings at the population level (marginal effects) with: 
+
+- stage-1 enter choices as the dependent variable 
+
+- phase (acquisition vs. extinction) and condition (valued vs. devalued) as fixed effects
+
+<See Supplementary Information, section Behavioral data, "Robustness analysis of the choice-based extinction task" (pp. 1-4)>
+
+##### Model
+
+```{r stats_learn_stage1_enter_gee}
+#| warning: false
+
+#----GEE MODEL
+# RUN MODEL
+enter.gee <- glmtoolbox::glmgee(
+  stage1_enter ~ phase*condition,
+  id = interaction(participant_id, condition),
+  waves = trial_cond_count,
+  data = df.learn,
+  family = binomial(link = "logit"),
+  corstr = "AR-M-dependent(1)" 
+)
+
+# summary
+enter.gee_sum <- capture.output(summary(enter.gee))
+# print without working correlation
+cat(enter.gee_sum[1:(grep("^Working correlation", enter.gee_sum))], sep = "\n")
+
+# parameters
+enter.gee_param <- parameters::model_parameters(
+  enter.gee,
+  exponentiate = TRUE
+)
+enter.gee_param
+
+# REDUCED MODELS
+# additive model (main effects without interaction)
+enter.gee_add <- update(enter.gee, . ~ phase + condition)
+# phase main effect
+enter.gee_phase <- update(enter.gee_add, . ~ phase)
+# condition main effect
+enter.gee_cond <- update(enter.gee_add, . ~ condition)
+
+# ANOVA (TYPE-II)
+# phase main effect
+enter.gee_aov_phase <- anova(enter.gee_cond, enter.gee_add)
+# condition main effect
+enter.gee_aov_cond <- anova(enter.gee_phase, enter.gee_add)
+# phase*condition interaction effect
+enter.gee_aov_interer <- anova(enter.gee_add, enter.gee)
+
+# table
+enter.gee_aov <- rbind(
+  enter.gee_aov_phase,
+  enter.gee_aov_cond,
+  enter.gee_aov_interer
+)
+rownames(enter.gee_aov) <- c("phase", "condition", "phase:condition")
+kableExtra::kbl(enter.gee_aov, digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+##### Residuals
+
+```{r stats_learn_stage1_enter_gee_resid}
+#----RESIDUALS
+# DEVIANCE
+plot(
+  fitted(enter.gee),
+  residuals(enter.gee, type = "deviance"),
+  xlab = "Fitted values",
+  ylab = "Deviance residuals",
+  pch = 16
+)
+
+# MAHALANOBIS DISTANCE
+plot(
+  residuals(enter.gee, type = "mahalanobis"),
+  type = "h",
+  xlab = "Cluster index",
+  ylab = "Mahalanobis distance"
+)
+```
+
+##### Follow-up comparisons
+
+Compute follow-up comparisons and marginal means
+
+```{r stats_learn_stage1_enter_gee_cont}
+#----MAIN EFFECT OF PHASE
+# EMMEANS
+enter.gee_emm_phase <- emmeans::emmeans(
+  enter.gee,
+  specs = "phase",
+  type = "response"
+)
+enter.gee_emm_phase
+
+
+#----MAIN EFFECT OF CONDITION
+# EMMEANS
+enter.gee_emm_cond <- emmeans::emmeans(
+  enter.gee,
+  specs = "condition",
+  type = "response"
+)
+enter.gee_emm_cond
+
+
+#----PLANNED CONTRASTS FOR INTERACTION PHASE*CONDITION
+# EMMEANS
+enter.gee_emm_inter <- emmeans::emmeans(
+  enter.gee,
+  ~ phase*condition,
+  type = "response"
+)
+enter.gee_emm_inter
+
+# FOLLOW-UP COMPARISONS
+#----pairwise
+# unadjusted p-value
+enter.gee_emm_inter_c <- emmeans::contrast(
+  enter.gee_emm_inter,
+  method = "pairwise",
+  infer = TRUE,
+  adjust = "none"
+)
+# adjusted p-value
+enter.gee_emm_inter_c_fdr <- update(
+  enter.gee_emm_inter_c,
+  adjust = "fdr"
+)
+#----revpairwise
+# unadjusted p-values
+enter.gee_emm_inter_c_rev <- emmeans::contrast(
+  enter.gee_emm_inter,
+  method = "revpairwise",
+  infer = TRUE,
+  adjust = "none"
+)
+# adjusted p-values
+enter.gee_emm_inter_c_rev_fdr <- update(
+  enter.gee_emm_inter_c_rev,
+  adjust = "fdr"
+)
+
+#----summary
+# pairwise
+enter.gee_emm_inter_c.es <- summary(enter.gee_emm_inter_c) |>
+  dplyr::mutate(
+    # adjusted p-values
+    p.value.fdr = summary(enter.gee_emm_inter_c_fdr)$p.value
+  ) |> 
+  dplyr::select(-null) |> 
+  dplyr::relocate(asymp.LCL:asymp.UCL, .after = last_col())
+# reverse contrasts
+enter.gee_emm_inter_c.es_rev <- summary(enter.gee_emm_inter_c_rev) |>
+  dplyr::mutate(
+    # adjusted p-values
+    p.value.fdr = summary(enter.gee_emm_inter_c_rev_fdr)$p.value
+  ) |> 
+  dplyr::select(-null) |> 
+  dplyr::relocate(asymp.LCL:asymp.UCL, .after = last_col())
+# contrasts for table
+enter.gee_emm_inter_c.es_tab <- dplyr::bind_rows(
+  enter.gee_emm_inter_c.es_rev |>
+    dplyr::filter(contrast == "extinction valued / acquisition valued"),
+  enter.gee_emm_inter_c.es |>
+    dplyr::filter(contrast != "acquisition valued / extinction valued")
+)
+
+# table
+enter.gee_emm_inter_c.es_tab |>
+  dplyr::rename(
+    se = SE,
+    z = z.ratio,
+    p = p.value,
+    p_fdr = p.value.fdr,
+    odds_ratio = odds.ratio,
+    or_ci_lb = asymp.LCL,
+    or_ci_ub = asymp.UCL
+  ) |> 
+kableExtra::kbl(digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+### Stage 2: high-value option choices
+
+#### Descriptive statistics
+
+```{r stats_learn_stage2_opt_dstats_df}
+#| echo: false
+
+#----STAGE 2: HIGH-VALUE OPTION CHOICES
+# DATAFRAMES
+# by trial*condition
+# all participants
+df.opt_t_dstats_all <- dstats_summary(
+  data = df.learn_all,
+  group_vars = c("trial_cond_count", "condition", "excl_attcheck"),
+  dv = "stage2_choice_optimal"
+)
+# without excluded participants (if exclusion == TRUE)
+df.opt_t_dstats <- dstats_summary(
+  data = df.learn,
+  group_vars = c("trial_cond_count", "condition"),
+  dv = "stage2_choice_optimal"
+)
+
+# by phase*condition
+# all participants
+df.opt_dstats_all <- dstats_summary(
+  data = df.learn_agg_all,
+  group_vars = c("phase", "condition", "excl_attcheck"),
+  dv = "stage2_choice_optimal"
+)
+# without excluded participants (if exclusion == TRUE)
+df.opt_dstats <- dstats_summary(
+  data = df.learn_agg,
+  group_vars = c("phase", "condition"),
+  dv = "stage2_choice_optimal"
+)
+
+# by block*condition
+# all participants
+df.opt_block_dstats_all <- dstats_summary(
+  data = df.learn_block_agg_all,
+  group_vars = c("block", "condition", "excl_attcheck"),
+  dv = "stage2_choice_optimal"
+)
+# without excluded participants (if exclusion == TRUE)
+df.opt_block_dstats <- dstats_summary(
+  data = df.learn_block_agg,
+  group_vars = c("block", "condition"),
+  dv = "stage2_choice_optimal"
+)
+```
+
+##### By phase and condition
+
+Table of descriptive statistics for stage 2 high-value option choices across phases (acquisition vs. extinction) and condition (valued vs. (to-be-)devalued casino)
+
+```{r stats_learn_stage2_opt_dstats_tab_phasecond}
+#| echo: false
+
+kableExtra::kbl(df.opt_dstats_all, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+##### By block and condition
+
+Table of descriptive statistics for stage 2 high-value option choices across block (1-4) and condition (valued vs. (to-be-)devalued casino)
+
+```{r stats_learn_stage2_opt_dstats_tab_blockcond}
+#| echo: false
+
+kableExtra::kbl(df.opt_block_dstats_all, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+#### Descriptive plots
+
+##### Trial-by-trial by condition
+
+Plot average proportion of stage 2 high-value option choices by condition (valued vs. (to-be-)devalued casino) across trials
+
+```{r stats_learn_stage2_opt_plot_trial}
+#| echo: false
+
+# CONDITION*TRIAL
+opt_condtrial.plot <- ggplot(
+  data = df.opt_t_dstats, 
+  aes(
+    x = trial_cond_count, 
+    y = mean,
+    color = condition,
+    fill = condition
+  )
+) +
+  geom_vline(
+    xintercept = 60,
+    linetype = "dashed"
+  ) +
+  geom_ribbon(
+    aes(
+      ymin = mean - sem,
+      ymax = mean + sem
+    ),
+    alpha = .2,
+    color = NA
+  ) +
+  geom_line(
+    linewidth = 1.25,
+    alpha = .75
+  ) +
+  labs(
+    x = "Trial", 
+    y = "Proportion of high-value choice"
+  ) +
+  guides(fill = "none") +
+  scale_x_continuous(
+    breaks = seq(0,120,10),
+    limits = c(0,120),
+    expand = c(0,0)
+  ) +
+  scale_y_continuous(
+    breaks = seq(0,1,.2), 
+    #limits = c(0,1), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = NULL, 
+    begin = vir_begin, 
+    end = vir_end,
+    option = vir_opt,
+    direction = -1,
+    aesthetics = c("color", "fill"),
+    labels = c("Valued", "Devalued")
+  ) +
+  annotate(
+    "text",
+    x = c(30, 90),
+    y = -.1175,
+    label = c("Acquisition", "Extinction"),
+    fontface = "plain",
+    size = 6
+  ) +
+  plot.theme + 
+  theme(
+    axis.title.x = element_text(margin = margin(t = 25)),
+    plot.margin = unit(c(1, 1, 2, 1), "lines")
+  ) +
+  coord_cartesian(clip = "off", ylim = c(0,1))
+opt_condtrial.plot
+```
+
+##### By phase and condition
+
+Plot average proportion of stage 2 high-value option choices by condition (valued vs. (to-be-)devalued casino) and phase (acquisition vs. extinction)
+
+```{r stats_learn_stage2_opt_plot_condphase}
+#| echo: false
+#| warning: false
+
+#----RAINCLOUD PLOTS
+# PHASE*CONDITION
+opt_condphase.plot <- ggplot(
+  data = df.learn_agg,
+  aes(
+    x = condition,
+    y = stage2_choice_optimal,
+    color = condition,
+    fill = condition
+  )
+) +
+  ggrain::geom_rain(
+    rain.side = "f",
+    id.long.var = "participant_id",
+    boxplot.args = list(
+      color = "black",
+      linewidth = .75,
+      notch = TRUE,
+      outlier.shape = NA,
+      show.legend = FALSE
+    ),
+    boxplot.args.pos = list(
+      width = .2,
+      position = position_nudge(x = c(-.3, .3))
+    ),
+    line.args = list(
+      alpha = .1,
+      color = "dimgray",
+      linewidth = 2/3
+    ),
+    line.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    point.args = list(
+      alpha = 1/3,
+      size = 2,
+      show.legend = FALSE
+    ),
+    point.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    violin.args = list(
+      alpha = .5,
+      color = NA,
+      adjust = 1.5,
+      quantiles = FALSE,
+      trim = FALSE
+    ),
+    violin.args.pos = list(
+      position = position_nudge(
+        x = c(
+          rep(-.3,256*2), 
+          rep(-.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2)
+        )
+      )
+    )
+  ) +
+  geom_crossbar(
+    data = df.opt_dstats,
+    aes(
+      y = mean,
+      ymin = ci95.lb,
+      ymax = ci95.ub
+    ),
+    stat = "identity",
+    color = "black",
+    alpha = 2/3,
+    width = .3,
+    show.legend = FALSE
+  ) +
+  facet_grid(
+    ~ phase, 
+    labeller = labeller(
+      phase = c(
+        acquisition = "Acquisition", 
+        extinction = "Extinction"
+      )
+    ),
+    switch = "x"
+  ) +
+  labs(
+    x = "Phase", 
+    y = "Proportion of high-value choice"
+  ) +
+  guides(color = "none") +
+  scale_y_continuous(
+    breaks = seq(0,1,.2), 
+    limits = c(0,1), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = NULL, 
+    begin = vir_begin, 
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill"),
+    labels = c("Valued", "Devalued")
+  ) +
+  plot.theme +   
+  theme(
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    strip.placement = "outside", 
+    strip.text.x = element_text(size = 16, face = "plain"),
+    strip.switch.pad.grid = unit(0.5, "cm")
+  ) +
+  coord_cartesian(clip = "off")
+opt_condphase.plot
+```
+
+##### By block and condition
+
+Plot average proportion of stage 2 high-value option choices by condition (valued vs. (to-be-)devalued casino) and block (1-4)
+
+```{r stats_learn_stage2_opt_plot_condblock}
+#| echo: false
+#| warning: false
+
+# BLOCK*CONDITION
+opt_condblock.plot <- ggplot(
+  data = df.learn_block_agg,
+  aes(
+    x = condition,
+    y = stage2_choice_optimal,
+    color = condition,
+    fill = condition
+  )
+) +
+  ggrain::geom_rain(
+    rain.side = "f",
+    id.long.var = "participant_id",
+    boxplot.args = list(
+      color = "black",
+      linewidth = .75,
+      notch = TRUE,
+      outlier.shape = NA,
+      show.legend = FALSE
+    ),
+    boxplot.args.pos = list(
+      width = .2,
+      position = position_nudge(x = c(-.3, .3))
+    ),
+    line.args = list(
+      alpha = .1,
+      color = "dimgray",
+      linewidth = 2/3
+    ),
+    line.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    point.args = list(
+      alpha = 1/3,
+      size = 2,
+      show.legend = FALSE
+    ),
+    point.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    violin.args = list(
+      alpha = .5,
+      color = NA,
+      adjust = 1.5,
+      quantiles = FALSE,
+      trim = FALSE
+    ),
+    violin.args.pos = list(
+      position = position_nudge(
+        x = c(
+          rep(-.3,256*2), 
+          rep(-.3,256*2),
+          rep(-.3,256*2), 
+          rep(-.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2)
+        )
+      )
+    )
+  ) +
+  geom_crossbar(
+    data = df.opt_block_dstats,
+    aes(
+      y = mean,
+      ymin = ci95.lb,
+      ymax = ci95.ub
+    ),
+    stat = "identity",
+    color = "black",
+    alpha = 2/3,
+    width = .3,
+    show.legend = FALSE
+  ) +
+  facet_grid(
+    ~ block, 
+    labeller = labeller(
+      block = c(
+        block1 = "Block 1", 
+        block2 = "Block 2",
+        block3 = "Block 3",
+        block4 = "Block 4"
+      )
+    ),
+    switch = "x"
+  ) +
+  labs(
+    x = "Block", 
+    y = "Proportion of high-value choice"
+  ) +
+  guides(color = "none") +
+  scale_y_continuous(
+    breaks = seq(0,1,.2), 
+    limits = c(0,1), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = NULL, 
+    begin = vir_begin, 
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill"),
+    labels = c("Valued", "Devalued")
+  ) + 
+  plot.theme +   
+  theme(
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    strip.placement = "outside", 
+    strip.text.x = element_text(size = 16, face = "plain")
+  ) +
+  coord_cartesian(clip = "off")
+opt_condblock.plot
+```
+
+#### Generalized mixed-effects logistic regression
+
+Compute generalized mixed-effects logistic regression (GLME) to estimate participant-specific (conditional) effects with:
+
+-   stage-2 high-value option choices as the dependent variable
+
+-   phase (acquisition vs. extinction) and condition (valued vs.
+devalued) as fixed effects
+
+-   random intercepts for participants and by-participant random slopes
+for the interaction between phase and condition as random effects
+
+<See Results, "Extinction alters value-guided choice" (pp. 7-9) of the manuscript>
+
+##### Model
+
+```{r stats_learn_stage2_opt_glmer}
+#----GLME MODEL
+# RUN MODEL
+opt.glmer <- lme4::glmer(
+  stage2_choice_optimal ~ phase*condition + (phase*condition|participant_id),
+  data = df.learn,
+  family = binomial(link = "logit"),
+  control = glmerControl(
+    optimizer = "bobyqa",
+    optCtrl = list(maxfun = 1e6)
+  )
+)
+
+# summary
+opt.glmer_sum <- summary(opt.glmer)
+opt.glmer_sum
+
+# parameters
+opt.glmer_param <- parameters::model_parameters(
+  opt.glmer,
+  exponentiate = TRUE
+)
+opt.glmer_param
+
+# icc
+performance::icc(opt.glmer)
+
+# performance
+opt.glmer_perf <- performance::model_performance(
+  opt.glmer,
+  max.overlaps = 1e6
+)
+opt.glmer_perf
+
+# marginal and conditional R2
+performance::r2_nakagawa(opt.glmer)
+
+# ANOVA (TYPE-II)
+opt.glmer_aov <- car::Anova(
+  opt.glmer,
+  type = "II"
+)
+# table
+kableExtra::kbl(opt.glmer_aov, digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+
+# EFFECT SIZES
+opt.glmer_r2 <- r2glmm::r2beta(
+  opt.glmer,
+  method = "sgv"
+)
+opt.glmer_r2
+```
+
+##### Residuals
+
+```{r stats_learn_stage2_opt_glmer_resid}
+#| echo: false
+#| fig-width: 12
+#| fig-height: 9
+
+#----RESIDUALS
+# DATAFRAME
+df.opt.glmer_r <- data.frame(
+  resid = residuals(opt.glmer),
+  std_resid = scale(residuals(opt.glmer)),
+  fitted = fitted(opt.glmer),
+  fitted_logit = (log(fitted.values(opt.glmer)/(1-fitted.values(opt.glmer)))),
+  phase = df.learn$phase[!is.na(df.learn$stage2_choice_optimal)],
+  condition = df.learn$condition[!is.na(df.learn$stage2_choice_optimal)]
+)
+
+# FIXED EFFECTS
+# histogram
+opt.glmer_r.hist <- ggplot(
+  data = df.opt.glmer_r,
+  aes(x = resid)
+) +
+  geom_histogram(
+    aes(y = after_stat(density)),
+    color = "black",
+    fill = NA
+  ) +
+  geom_density(
+    color = "dimgray",
+    fill = "dimgray",
+    alpha = 1/3
+  ) +
+  labs(
+    x = "Residuals",
+    y = "Density"
+  )
+
+# qq plot
+opt.glmer_r.qq <- ggplot(
+  data = df.opt.glmer_r,
+  aes(sample = resid)
+) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(
+    x = "Normal theoretical quantiles",
+    y = "Residuals"
+  )
+
+# scatterplot of residuals as f(fitted) - linear relationship
+opt.glmer_r.linear <- ggplot(
+  data = df.opt.glmer_r,
+  aes(
+    x = fitted, 
+    y = resid
+  )
+) +
+  geom_hline(
+    aes(yintercept = 0),
+    linetype = "dashed"
+  ) +
+  geom_point(
+    aes(
+      col = condition,
+      shape = phase
+    ),
+    alpha = 2/3
+  ) +
+  geom_smooth() +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Fitted values",
+    y = "Residuals"
+  )
+
+# scatteplot of residuals as f(sqrt(abs(fitted))) - homogeneity of variances
+opt.glmer_r.homovar <- ggplot(
+  data = df.opt.glmer_r,
+  aes(
+    x = fitted,
+    y = sqrt(abs(std_resid))
+  )
+) +
+  geom_point(
+    aes(
+      col = condition,
+      shape = phase
+    ),
+    alpha = 2/3
+  ) +
+  geom_smooth() +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Fitted values",
+    y = expression(sqrt(abs("Standardized residuals")))
+  )
+
+# boxplot of residuals by condition
+opt.glmer_r.cond <- ggplot(
+  data = df.opt.glmer_r,
+  aes(
+    x = condition,
+    y = resid,
+    color = condition
+  )
+) +
+  geom_boxplot(alpha = .5) +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Condition",
+    y = "Residuals"
+  ) 
+
+# boxplot of residuals by phase
+opt.glmer_r.phase <- ggplot(
+  data = df.opt.glmer_r,
+  aes(
+    x = phase,
+    y = resid,
+  )
+) +
+  geom_boxplot(alpha = .5) +
+  labs(
+    x = "Phase",
+    y = "Residuals"
+  ) 
+
+# show residual plots
+cowplot::plot_grid(
+  opt.glmer_r.hist,
+  opt.glmer_r.qq,
+  opt.glmer_r.linear,
+  opt.glmer_r.homovar,
+  opt.glmer_r.cond,
+  opt.glmer_r.phase
+)
+#-------------------------------------------------------------------------------
+# RANDOM EFFECTS
+opt.glmer_r.ranef <- lattice::dotplot(
+  ranef(
+    opt.glmer,
+    condVar = TRUE
+  )
+)
+opt.glmer_r.ranef
+#-------------------------------------------------------------------------------
+# MODEL CHECK
+opt.glmer_check <- performance::check_model(opt.glmer)
+opt.glmer_check
+```
+
+##### Follow-up comparisons
+
+Compute follow-up comparisons and marginal means
+
+<See Table 1, p. 7>
+
+```{r stats_learn_stage2_opt_glmer_cont}
+#----MAIN EFFECT OF PHASE
+# EMMEANS
+opt.glmer_emm_phase <- emmeans::emmeans(
+  opt.glmer,
+  specs = "phase",
+  type = "response"
+)
+opt.glmer_emm_phase
+
+
+#----MAIN EFFECT OF CONDITION
+# EMMEANS
+opt.glmer_emm_cond <- emmeans::emmeans(
+  opt.glmer,
+  specs = "condition",
+  type = "response"
+)
+opt.glmer_emm_cond
+
+
+#----PLANNED CONTRASTS FOR INTERACTION PHASE*CONDITION
+# EMMEANS
+opt.glmer_emm_inter <- emmeans::emmeans(
+  opt.glmer,
+  ~ phase*condition,
+  type = "response"
+)
+opt.glmer_emm_inter
+
+# FOLLOW-UP COMPARISONS
+#----pairwise
+# unadjusted p-values
+opt.glmer_emm_inter_c <- emmeans::contrast(
+  opt.glmer_emm_inter,
+  method = "pairwise",
+  infer = TRUE,
+  adjust = "none"
+)
+# adjusted p-values
+opt.glmer_emm_inter_c_fdr <- update(
+  opt.glmer_emm_inter_c,
+  adjust = "fdr"
+)
+#----revpairwise
+# unadjusted p-values
+opt.glmer_emm_inter_c_rev <- emmeans::contrast(
+  opt.glmer_emm_inter,
+  method = "revpairwise",
+  infer = TRUE,
+  adjust = "none"
+)
+# adjusted p-values
+opt.glmer_emm_inter_c_rev_fdr <- update(
+  opt.glmer_emm_inter_c_rev,
+  adjust = "fdr"
+)
+
+#----summary
+# pairwise
+opt.glmer_emm_inter_c.es <- summary(opt.glmer_emm_inter_c) |> 
+  dplyr::mutate(
+    # adjusted p-values
+    p.value.fdr = summary(opt.glmer_emm_inter_c_fdr)$p.value
+  ) |> 
+  dplyr::select(-null) |> 
+  dplyr::relocate(asymp.LCL:asymp.UCL, .after = last_col())
+# revpairwise
+opt.glmer_emm_inter_c.es_rev <- summary(opt.glmer_emm_inter_c_rev) |> 
+  dplyr::mutate(
+    # adjusted p-values
+    p.value.fdr = summary(opt.glmer_emm_inter_c_rev_fdr)$p.value
+  ) |> 
+  dplyr::select(-null) |> 
+  dplyr::relocate(asymp.LCL:asymp.UCL, .after = last_col())
+# contrasts for table
+opt.glmer_emm_inter_c.es_tab <- dplyr::bind_rows(
+  opt.glmer_emm_inter_c.es_rev |>
+    dplyr::filter(contrast %in% c(
+      "extinction valued / acquisition valued",
+      "acquisition devalued / acquisition valued"
+    )
+    ),
+  opt.glmer_emm_inter_c.es |>
+    dplyr::filter(!contrast %in% c(
+      "acquisition valued / extinction valued",
+      "acquisition valued / acquisition devalued"
+    )
+    )
+)
+  
+# table
+opt.glmer_emm_inter_c.es_tab |>
+  dplyr::rename(
+    se = SE,
+    z = z.ratio,
+    p = p.value,
+    p_fdr = p.value.fdr,
+    odds_ratio = odds.ratio,
+    or_ci_lb = asymp.LCL,
+    or_ci_ub = asymp.UCL
+  ) |> 
+kableExtra::kbl(digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+#### Generalized estimating equations
+
+Compute generalized estimating equations (GEE) to assess robustness and generalizability of the findings at the population level (marginal effects) with: 
+
+- stage-2 high-value option choices as the dependent variable 
+
+- phase (acquisition vs. extinction) and condition (valued vs. devalued) as fixed effects
+
+<See Supplementary Information, section Behavioral data, "Robustness analysis of the choice-based extinction task" (pp. 1-4)>
+
+##### Model
+
+```{r stats_learn_stage2_opt_gee}
+#| warning: false
+
+#----GEE MODEL
+# RUN MODEL
+opt.gee <- glmtoolbox::glmgee(
+  stage2_choice_optimal ~ phase*condition,
+  id = interaction(participant_id, condition),
+  waves = trial_cond_count,
+  data = df.learn,
+  family = binomial(link = "logit"),
+  corstr = "AR-M-dependent(1)" 
+)
+
+# summary
+opt.gee_sum <- capture.output(summary(opt.gee))
+# print without working correlation
+cat(opt.gee_sum[1:(grep("^Working correlation", opt.gee_sum))], sep = "\n")
+
+# parameters
+opt.gee_param <- parameters::model_parameters(
+  opt.gee,
+  exponentiate = TRUE
+)
+opt.gee_param
+
+# REDUCED MODELS
+# additive model (main effects without interaction)
+opt.gee_add <- update(opt.gee, . ~ phase + condition)
+# phase main effect
+opt.gee_phase <- update(opt.gee_add, . ~ phase)
+# condition main effect
+opt.gee_cond <- update(opt.gee_add, . ~ condition)
+
+# ANOVA (TYPE-II)
+# phase main effect
+opt.gee_aov_phase <- anova(opt.gee_cond, opt.gee_add)
+# condition main effect
+opt.gee_aov_cond <- anova(opt.gee_phase, opt.gee_add)
+# phase*condition interaction effect
+opt.gee_aov_inter <- anova(opt.gee_add, opt.gee)
+
+# table
+opt.gee_aov <- rbind(
+  opt.gee_aov_phase,
+  opt.gee_aov_cond,
+  opt.gee_aov_inter
+)
+rownames(opt.gee_aov) <- c("phase", "condition", "phase:condition")
+kableExtra::kbl(opt.gee_aov, digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+##### Residuals
+
+```{r stats_learn_stage2_opt_gee_resid}
+#----RESIDUALS
+# DEVIANCE
+plot(
+  fitted(opt.gee),
+  residuals(opt.gee, type = "deviance"),
+  xlab = "Fitted values",
+  ylab = "Deviance residuals",
+  pch = 16
+)
+
+# MAHALANOBIS DISTANCE
+plot(
+  residuals(opt.gee, type = "mahalanobis"),
+  type = "h",
+  xlab = "Cluster index",
+  ylab = "Mahalanobis distance"
+)
+```
+
+##### Follow-up comparisons
+
+Compute follow-up comparisons and marginal means
+
+```{r stats_learn_stage2_opt_gee_cont}
+#----MAIN EFFECT OF PHASE
+# EMMEANS
+opt.gee_emm_phase <- emmeans::emmeans(
+  opt.gee,
+  specs = "phase",
+  type = "response"
+)
+opt.gee_emm_phase
+
+
+#----MAIN EFFECT OF CONDITION
+# EMMEANS
+opt.gee_emm_cond <- emmeans::emmeans(
+  opt.gee,
+  specs = "condition",
+  type = "response"
+)
+opt.gee_emm_cond
+
+
+#----FOLLOW-UP COMPARISONS FOR INTERACTION PHASE*CONDITION
+# EMMEANS
+opt.gee_emm_inter <- emmeans::emmeans(
+  opt.gee,
+  ~ phase*condition,
+  type = "response"
+)
+opt.gee_emm_inter
+
+# FOLLOW-UP COMPARISONS
+#----pairwise
+# unadjusted p-value
+opt.gee_emm_inter_c <- emmeans::contrast(
+  opt.gee_emm_inter,
+  method = "pairwise",
+  infer = TRUE,
+  adjust = "none"
+)
+# adjusted p-value
+opt.gee_emm_inter_c_fdr <- update(
+  opt.gee_emm_inter_c,
+  adjust = "fdr"
+)
+#----revpairwise
+# unadjusted p-values
+opt.gee_emm_inter_c_rev <- emmeans::contrast(
+  opt.gee_emm_inter,
+  method = "revpairwise",
+  infer = TRUE,
+  adjust = "none"
+)
+# adjusted p-values
+opt.gee_emm_inter_c_rev_fdr <- update(
+  opt.gee_emm_inter_c_rev,
+  adjust = "fdr"
+)
+
+#----summary
+# pairwise
+opt.gee_emm_inter_c.es <- summary(opt.gee_emm_inter_c) |> 
+  dplyr::mutate(
+    # adjusted p-values
+    p.value.fdr = summary(opt.gee_emm_inter_c_fdr)$p.value
+  ) |> 
+  dplyr::select(-null) |> 
+  dplyr::relocate(asymp.LCL:asymp.UCL, .after = last_col())
+# revpairwise
+opt.gee_emm_inter_c.es_rev <- summary(opt.gee_emm_inter_c_rev) |> 
+  dplyr::mutate(
+    # adjusted p-values
+    p.value.fdr = summary(opt.gee_emm_inter_c_rev_fdr)$p.value
+  ) |> 
+  dplyr::select(-null) |> 
+  dplyr::relocate(asymp.LCL:asymp.UCL, .after = last_col())
+# contrasts for table
+opt.gee_emm_inter_c.es_tab <- dplyr::bind_rows(
+  opt.gee_emm_inter_c.es_rev |>
+    dplyr::filter(contrast %in% c(
+      "extinction valued / acquisition valued",
+      "acquisition devalued / acquisition valued"
+    )
+    ),
+  opt.gee_emm_inter_c.es |>
+    dplyr::filter(!contrast %in% c(
+      "acquisition valued / extinction valued",
+      "acquisition valued / acquisition devalued"
+    )
+    )
+)
+
+# table
+opt.gee_emm_inter_c.es_tab |>
+  dplyr::rename(
+    se = SE,
+    z = z.ratio,
+    p = p.value,
+    p_fdr = p.value.fdr,
+    odds_ratio = odds.ratio,
+    or_ci_lb = asymp.LCL,
+    or_ci_ub = asymp.UCL
+  ) |> 
+kableExtra::kbl(digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+### Stage-1 and stage-2 choice behavior
+
+#### Descriptive plot
+
+Combined plot illustrating averaged trial-by-trial choice behavior as a function of condition (valued vs. (to-be-)devalued) and phase (acquisition vs. extinction) and average choice behavior as a function of condition (valued vs. (to-be-)devalued) and phase (acquisition vs. extinction)
+
+<See Figure 2, p. 8>
+
+```{r stats_learn_stage1_stage2_beh_plot}
+#| echo: false
+#| warning: false
+#| fig-width: 12
+#| fig-height: 10
+
+#----COMBINED PLOT
+# LEGEND
+cond.plot_legend <- cowplot::get_legend(
+  enter_condphase.plot +
+    theme(
+      legend.justification = "center",
+      legend.position = "top"
+    )
+)
+
+
+# PLOT STAGE-1 ENTER CHOICES & STAGE-2 HIGH-VALUE CHOICES
+stage12_beh.plot <- cowplot::plot_grid(
+  cowplot::plot_grid(
+    cond.plot_legend,
+    nrow = 1
+  ),
+  cowplot::plot_grid(
+    enter_condtrial.plot + 
+      theme(
+        plot.margin = unit(c(1, 1, 1, 1), "lines"),
+        legend.position = "none"
+      ),
+    enter_condphase.plot + 
+      theme(
+        axis.line.x = element_blank(),
+        axis.title.y = element_text(color = "transparent"),
+        legend.position = "none"
+      ),
+    NULL,
+    NULL,
+    opt_condtrial.plot + 
+      labs(y = "Proportion of high-value choice") +
+      theme(
+        plot.margin = unit(c(1, 1, 1, 1), "lines"),
+        legend.position = "none"
+      ),
+    opt_condphase.plot + 
+      labs(y = "Proportion of high-value choice") +
+      theme(
+        axis.line.x = element_blank(),
+        axis.title.y = element_text(color = "transparent"),
+        legend.position = "none"
+      ),
+    nrow = 3,
+    ncol = 2,
+    labels = c("A", "B", "", "", "C", "D"),
+    label_size = 24,
+    hjust = 0,
+    vjust = 1,
+    align = "hv",
+    axis = "tblr",
+    rel_heights = c(1,.1,1)
+  ),
+  nrow = 2,
+  rel_heights = c(.05,1)
+)
+stage12_beh.plot
+```
+
+## Switch behavior
+
+Exploratory analyses of switch behavior during the choice-based extinction task:
+
+- Stage 1: enter decision (enter vs. pass) -> switch from enter decision to pass decision for same casino (and vice versa)
+
+- Stage 2: choice of high-value option (high vs. low reward probability) -> switch from high- to low-reward choice for same casino (and vice versa)
+
+
+### Stage 1
+
+#### Descriptive statistics
+
+```{r stats_learn_stage1_switch_dstats_df}
+#| echo: false
+
+#----STAGE 1: ENTER DECISIONS
+# DATAFRAMES
+# by phase*condition
+# all participants
+df.switch_stage1_dstats_all <- dstats_summary(
+  data = df.learn_agg_all,
+  group_vars = c("phase", "condition", "excl_attcheck"),
+  dv = "stage1_switch"
+)
+# without excluded participants (if exclusion == TRUE)
+df.switch_stage1_dstats <- dstats_summary(
+  data = df.learn_agg,
+  group_vars = c("phase", "condition"),
+  dv = "stage1_switch"
+)
+
+# by block*condition
+# all participants
+df.switch_stage1_block_dstats_all <- dstats_summary(
+  data = df.learn_block_agg_all,
+  group_vars = c("block", "condition", "excl_attcheck"),
+  dv = "stage1_switch"
+)
+# without excluded participants (if exclusion == TRUE)
+df.switch_stage1_block_dstats <- dstats_summary(
+  data = df.learn_block_agg,
+  group_vars = c("block", "condition"),
+  dv = "stage1_switch"
+)
+```
+
+##### By phase and condition
+
+Table of descriptive statistics for stage 1 switch behavior across phases (acquisition vs. extinction) and condition (valued vs. (to-be-)devalued casino)
+
+```{r stats_learn_stage1_switch_dstats_tab_phasecond}
+#| echo: false
+
+kableExtra::kbl(df.switch_stage1_dstats_all, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+##### By block and condition
+
+Table of descriptive statistics for stage 1 switch behavior across block (1-4) and condition (valued vs. (to-be-)devalued casino)
+
+```{r stats_learn_stage1_switch_dstats_tab_blockcond}
+#| echo: false
+
+kableExtra::kbl(df.switch_stage1_block_dstats_all, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+#### Descriptive plots
+
+##### By phase and condition
+
+Plot average proportion of stage 1 enter decisions by condition (valued vs. (to-be-)devalued casino) and phase (acquisition vs. extinction)
+
+```{r stats_learn_stage1_switch_plot_condphase}
+#| echo: false
+#| warning: false
+
+#----RAINCLOUD PLOTS
+# PHASE*CONDITION
+switch_stage1_condphase.plot <- ggplot(
+  data = df.learn_agg,
+  aes(
+    x = condition,
+    y = stage1_switch,
+    color = condition,
+    fill = condition
+  )
+) +
+  ggrain::geom_rain(
+    rain.side = "f",
+    id.long.var = "participant_id",
+    boxplot.args = list(
+      color = "black",
+      linewidth = .75,
+      notch = TRUE,
+      outlier.shape = NA,
+      show.legend = FALSE
+    ),
+    boxplot.args.pos = list(
+      width = .2,
+      position = position_nudge(x = c(-.3, .3))
+    ),
+    line.args = list(
+      alpha = .1,
+      color = "dimgray",
+      linewidth = 2/3
+    ),
+    line.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    point.args = list(
+      alpha = 1/3,
+      size = 2,
+      show.legend = FALSE
+    ),
+    point.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    violin.args = list(
+      alpha = .5,
+      color = NA,
+      adjust = 1.5,
+      quantiles = FALSE,
+      trim = FALSE
+    ),
+    violin.args.pos = list(
+      position = position_nudge(
+        x = c(
+          rep(-.3,256*2), 
+          rep(-.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2)
+        )
+      )
+    )
+  ) +
+  geom_crossbar(
+    data = df.switch_stage1_dstats,
+    aes(
+      y = mean,
+      ymin = ci95.lb,
+      ymax = ci95.ub
+    ),
+    stat = "identity",
+    color = "black",
+    alpha = 2/3,
+    width = .3,
+    show.legend = FALSE
+  ) +
+  facet_grid(
+    ~ phase, 
+    labeller = labeller(
+      phase = c(
+        acquisition = "Acquisition", 
+        extinction = "Extinction"
+      )
+    ),
+    switch = "x"
+  ) +
+  labs(
+    x = "Phase", 
+    y = "Proportion of switch (stage 1)"
+  ) +
+  guides(color = "none") +
+  scale_y_continuous(
+    breaks = seq(0,1,.2), 
+    limits = c(0,1), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = NULL, 
+    begin = vir_begin, 
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill"),
+    labels = c("Valued", "Devalued")
+  ) +
+  plot.theme +   
+  theme(
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    strip.placement = "outside", 
+    strip.text.x = element_text(size = 16, face = "plain")
+  ) +
+  coord_cartesian(clip = "off")
+switch_stage1_condphase.plot
+```
+
+##### By block and condition
+
+Plot average proportion of stage 1 switch behavior by condition (valued vs. (to-be-)devalued casino) and block (1-4)
+
+```{r stats_learn_stage1_switch_plot_condblock}
+#| echo: false
+#| warning: false
+
+# BLOCK*CONDITION
+switch_stage1_condblock.plot <- ggplot(
+  data = df.learn_block_agg,
+  aes(
+    x = condition,
+    y = stage1_switch,
+    color = condition,
+    fill = condition
+  )
+) +
+  ggrain::geom_rain(
+    rain.side = "f",
+    id.long.var = "participant_id",
+    boxplot.args = list(
+      color = "black",
+      linewidth = .75,
+      notch = TRUE,
+      outlier.shape = NA,
+      show.legend = FALSE
+    ),
+    boxplot.args.pos = list(
+      width = .2,
+      position = position_nudge(x = c(-.3, .3))
+    ),
+    line.args = list(
+      alpha = .1,
+      color = "dimgray",
+      linewidth = 2/3
+    ),
+    line.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    point.args = list(
+      alpha = 1/3,
+      size = 2,
+      show.legend = FALSE
+    ),
+    point.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    violin.args = list(
+      alpha = .5,
+      color = NA,
+      adjust = 1.5,
+      quantiles = FALSE,
+      trim = FALSE
+    ),
+    violin.args.pos = list(
+      position = position_nudge(
+        x = c(
+          rep(-.3,256*2), 
+          rep(-.3,256*2),
+          rep(-.3,256*2), 
+          rep(-.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2)
+        )
+      )
+    )
+  ) +
+  geom_crossbar(
+    data = df.switch_stage1_block_dstats,
+    aes(
+      y = mean,
+      ymin = ci95.lb,
+      ymax = ci95.ub
+    ),
+    stat = "identity",
+    color = "black",
+    alpha = 2/3,
+    width = .3,
+    show.legend = FALSE
+  ) +
+  facet_grid(
+    ~ block, 
+    labeller = labeller(
+      block = c(
+        block1 = "Block 1", 
+        block2 = "Block 2",
+        block3 = "Block 3",
+        block4 = "Block 4"
+      )
+    ),
+    switch = "x"
+  ) +
+  labs(
+    x = "Block", 
+    y = "Proportion of switch (stage 1)"
+  ) +
+  guides(color = "none") +
+  scale_y_continuous(
+    breaks = seq(0,1,.2), 
+    limits = c(0,1), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = NULL, 
+    begin = vir_begin, 
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill"),
+    labels = c("Valued", "Devalued")
+  ) +
+  plot.theme +   
+  theme(
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    strip.placement = "outside", 
+    strip.text.x = element_text(size = 16, face = "plain")
+  ) +
+  coord_cartesian(clip = "off")
+switch_stage1_condblock.plot
+```
+
+#### Generalized mixed-effects logistic regression
+
+Compute generalized mixed-effects logistic regression (GLME) to estimate participant-specific (conditional) effects with:
+
+-   stage-1 switch behavior as the dependent variable
+
+-   phase (acquisition vs. extinction) and condition (valued vs.
+devalued) as fixed effects
+
+-   random intercepts for participants and by-participant random slopes
+for the interaction between phase and condition as random effects
+
+##### Model
+
+```{r stats_learn_stage1_switch_glmer}
+#----GLME MODEL
+# RUN MODEL
+switch_stage1.glmer <- lme4::glmer(
+  stage1_switch ~ phase*condition + (phase*condition|participant_id),
+  data = df.learn,
+  family = binomial(link = "logit"),
+  control = glmerControl(
+    optimizer = "bobyqa",
+    optCtrl = list(maxfun = 1e6)
+  )
+)
+
+# summary
+switch_stage1.glmer_sum <- summary(switch_stage1.glmer)
+switch_stage1.glmer_sum
+
+# parameters
+switch_stage1.glmer_param <- parameters::model_parameters(
+  switch_stage1.glmer,
+  exponentiate = TRUE
+)
+switch_stage1.glmer_param
+
+# icc
+performance::icc(switch_stage1.glmer)
+
+# performance
+switch_stage1.glmer_perf <- performance::model_performance(
+  switch_stage1.glmer,
+  max.overlaps = 1e6
+)
+switch_stage1.glmer_perf
+
+
+# ANOVA (TYPE-II)
+switch_stage1.glmer_aov <- car::Anova(
+  switch_stage1.glmer,
+  type = "II"
+)
+# table
+kableExtra::kbl(switch_stage1.glmer_aov, digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+
+# EFFECT SIZES
+switch_stage1.glmer_r2 <- r2glmm::r2beta(
+  switch_stage1.glmer,
+  method = "sgv"
+)
+switch_stage1.glmer_r2
+```
+
+##### Residuals
+
+```{r stats_learn_stage1_switch_glmer_resid}
+#| echo: false
+#| fig-width: 12
+#| fig-height: 9
+
+#----RESIDUALS
+# DATAFRAME
+df.switch_stage1.glmer_r <- data.frame(
+  resid = residuals(switch_stage1.glmer),
+  std_resid = scale(residuals(switch_stage1.glmer)),
+  fitted = fitted(switch_stage1.glmer),
+  fitted_logit = (log(fitted.values(switch_stage1.glmer)/(1-fitted.values(switch_stage1.glmer)))),
+  phase = df.learn$phase[!is.na(df.learn$stage1_switch)],
+  condition = df.learn$condition[!is.na(df.learn$stage1_switch)]
+)
+
+# FIXED EFFECTS
+# histogram
+switch_stage1.glmer_r.hist <- ggplot(
+  data = df.switch_stage1.glmer_r,
+  aes(x = resid)
+) +
+  geom_histogram(
+    aes(y = after_stat(density)),
+    color = "black",
+    fill = NA
+  ) +
+  geom_density(
+    color = "dimgray",
+    fill = "dimgray",
+    alpha = 1/3
+  ) +
+  labs(
+    x = "Residuals",
+    y = "Density"
+  )
+
+# qq plot
+switch_stage1.glmer_r.qq <- ggplot(
+  data = df.switch_stage1.glmer_r,
+  aes(sample = resid)
+) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(
+    x = "Normal theoretical quantiles",
+    y = "Residuals"
+  )
+
+# scatterplot of residuals as f(fitted) - linear relationship
+switch_stage1.glmer_r.linear <- ggplot(
+  data = df.switch_stage1.glmer_r,
+  aes(
+    x = fitted, 
+    y = resid
+  )
+) +
+  geom_hline(
+    aes(yintercept = 0),
+    linetype = "dashed"
+  ) +
+  geom_point(
+    aes(
+      col = condition,
+      shape = phase
+    ),
+    alpha = 2/3
+  ) +
+  geom_smooth() +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Fitted values",
+    y = "Residuals"
+  )
+
+# scatteplot of residuals as f(sqrt(abs(fitted))) - homogeneity of variances
+switch_stage1.glmer_r.homovar <- ggplot(
+  data = df.switch_stage1.glmer_r,
+  aes(
+    x = fitted,
+    y = sqrt(abs(std_resid))
+  )
+) +
+  geom_point(
+    aes(
+      col = condition,
+      shape = phase
+    ),
+    alpha = 2/3
+  ) +
+  geom_smooth() +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Fitted values",
+    y = expression(sqrt(abs("Standardized residuals")))
+  )
+
+# boxplot of residuals by condition
+switch_stage1.glmer_r.cond <- ggplot(
+  data = df.switch_stage1.glmer_r,
+  aes(
+    x = condition,
+    y = resid,
+    color = condition
+  )
+) +
+  geom_boxplot(alpha = .5) +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Condition",
+    y = "Residuals"
+  ) 
+
+# boxplot of residuals by phase
+switch_stage1.glmer_r.phase <- ggplot(
+  data = df.switch_stage1.glmer_r,
+  aes(
+    x = phase,
+    y = resid,
+  )
+) +
+  geom_boxplot(alpha = .5) +
+  labs(
+    x = "Phase",
+    y = "Residuals"
+  ) 
+
+# show residual plots
+cowplot::plot_grid(
+  switch_stage1.glmer_r.hist,
+  switch_stage1.glmer_r.qq,
+  switch_stage1.glmer_r.linear,
+  switch_stage1.glmer_r.homovar,
+  switch_stage1.glmer_r.cond,
+  switch_stage1.glmer_r.phase
+)
+#-------------------------------------------------------------------------------
+# RANDOM EFFECTS
+switch_stage1.glmer_r.ranef <- lattice::dotplot(
+  ranef(
+    switch_stage1.glmer,
+    condVar = TRUE
+  )
+)
+switch_stage1.glmer_r.ranef
+#-------------------------------------------------------------------------------
+# MODEL CHECK
+switch_stage1.glmer_check <- performance::check_model(switch_stage1.glmer)
+switch_stage1.glmer_check
+```
+
+##### Follow-up comparisons
+
+Compute follow-up comparisons and marginal means
+
+```{r stats_learn_stage1_switch_glmer_cont}
+#----MAIN EFFECT OF PHASE
+# EMMEANS
+switch_stage1.glmer_emm_phase <- emmeans::emmeans(
+  switch_stage1.glmer,
+  specs = "phase",
+  type = "response"
+)
+switch_stage1.glmer_emm_phase
+
+
+#----MAIN EFFECT OF CONDITION
+# EMMEANS
+switch_stage1.glmer_emm_cond <- emmeans::emmeans(
+  switch_stage1.glmer,
+  specs = "condition",
+  type = "response"
+)
+switch_stage1.glmer_emm_cond
+
+
+#----PLANNED CONTRASTS FOR INTERACTION PHASE*CONDITION
+# EMMEANS
+switch_stage1.glmer_emm_inter <- emmeans::emmeans(
+  switch_stage1.glmer,
+  ~ phase*condition,
+  type = "response"
+)
+switch_stage1.glmer_emm_inter
+
+# FOLLOW-UP COMPARISONS
+# unadjusted p-values
+switch_stage1.glmer_emm_inter_c <- emmeans::contrast(
+  switch_stage1.glmer_emm_inter,
+  method = "pairwise",
+  infer = TRUE,
+  adjust = "none"
+)
+# adjusted p-values
+switch_stage1.glmer_emm_inter_c_fdr <- update(
+  switch_stage1.glmer_emm_inter_c,
+  adjust = "fdr"
+)
+
+#----effect sizes and summary
+switch_stage1.glmer_emm_inter_c.es <- summary(switch_stage1.glmer_emm_inter_c) |> 
+  dplyr::mutate(
+    # adjusted p-values
+    p.value.fdr = summary(switch_stage1.glmer_emm_inter_c_fdr)$p.value
+  ) |> 
+  dplyr::select(-null) |> 
+  dplyr::relocate(asymp.LCL:asymp.UCL, .after = SE)
+
+# table
+switch_stage1.glmer_emm_inter_c.es |>
+  dplyr::rename(
+    se = SE,
+    z = z.ratio,
+    p = p.value,
+    p_fdr = p.value.fdr,
+    odds_ratio = odds.ratio,
+    or_ci_lb = asymp.LCL,
+    or_ci_ub = asymp.UCL
+  ) |> 
+kableExtra::kbl(digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+#### Generalized estimating equations
+
+Compute generalized estimating equations (GEE) to assess population (marginal) effects with: 
+
+- stage-1 switch behavior as the dependent variable 
+
+- phase (acquisition vs. extinction) and condition (valued vs. devalued) as fixed effects
+
+##### Model
+
+```{r stats_learn_stage1_switch_gee}
+#| warning: false
+
+#----GEE MODEL
+# RUN MODEL
+switch_stage1.gee <- glmtoolbox::glmgee(
+  stage1_switch ~ phase*condition,
+  id = interaction(participant_id, condition),
+  waves = trial_cond_count,
+  data = df.learn,
+  family = binomial(link = "logit"),
+  corstr = "AR-M-dependent(1)" 
+)
+
+# summary
+switch_stage1.gee_sum <- capture.output(summary(switch_stage1.gee))
+# print without working correlation
+cat(switch_stage1.gee_sum[1:(grep("^Working correlation", switch_stage1.gee_sum))], sep = "\n")
+
+# parameters
+switch_stage1.gee_param <- parameters::model_parameters(
+  switch_stage1.gee,
+  exponentiate = TRUE
+)
+switch_stage1.gee_param
+
+# REDUCED MODELS
+# additive model (main effects without interaction)
+switch_stage1.gee_add <- update(switch_stage1.gee, . ~ phase + condition)
+# phase main effect
+switch_stage1.gee_phase <- update(switch_stage1.gee_add, . ~ phase)
+# condition main effect
+switch_stage1.gee_cond <- update(switch_stage1.gee_add, . ~ condition)
+
+# ANOVA (TYPE-II)
+# phase main effect
+switch_stage1.gee_aov_phase <- anova(switch_stage1.gee_cond, switch_stage1.gee_add)
+# condition main effect
+switch_stage1.gee_aov_cond <- anova(switch_stage1.gee_phase, switch_stage1.gee_add)
+# phase*condition interaction effect
+switch_stage1.gee_aov_inter <- anova(switch_stage1.gee_add, switch_stage1.gee)
+
+# table
+switch_stage1.gee_aov <- rbind(
+  switch_stage1.gee_aov_phase,
+  switch_stage1.gee_aov_cond,
+  switch_stage1.gee_aov_inter
+)
+rownames(switch_stage1.gee_aov) <- c("phase", "condition", "phase:condition")
+kableExtra::kbl(switch_stage1.gee_aov, digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+##### Residuals
+
+```{r stats_learn_stage1_switch_gee_resid}
+#----RESIDUALS
+# DEVIANCE
+plot(
+  fitted(switch_stage1.gee),
+  residuals(switch_stage1.gee, type = "deviance"),
+  xlab = "Fitted values",
+  ylab = "Deviance residuals",
+  pch = 16
+)
+
+# MAHALANOBIS DISTANCE
+plot(
+  residuals(switch_stage1.gee, type = "mahalanobis"),
+  type = "h",
+  xlab = "Cluster index",
+  ylab = "Mahalanobis distance"
+)
+```
+
+##### Follow-up comparisons
+
+Compute follow-up comparisons and marginal means
+
+```{r stats_learn_stage1_switch_gee_cont}
+#----MAIN EFFECT OF PHASE
+# EMMEANS
+switch_stage1.gee_emm_phase <- emmeans::emmeans(
+  switch_stage1.gee,
+  specs = "phase",
+  type = "response"
+)
+switch_stage1.gee_emm_phase
+
+
+#----MAIN EFFECT OF CONDITION
+# EMMEANS
+switch_stage1.gee_emm_cond <- emmeans::emmeans(
+  switch_stage1.gee,
+  specs = "condition",
+  type = "response"
+)
+switch_stage1.gee_emm_cond
+
+
+#----FOLLOW-UP COMPARISONS FOR INTERACTION PHASE*CONDITION
+# EMMEANS
+switch_stage1.gee_emm_inter <- emmeans::emmeans(
+  switch_stage1.gee,
+  ~ phase*condition,
+  type = "response"
+)
+switch_stage1.gee_emm_inter
+
+# FOLLOW-UP COMPARISONS
+# unadjusted p-value
+switch_stage1.gee_emm_inter_c <- emmeans::contrast(
+  switch_stage1.gee_emm_inter,
+  method = "pairwise",
+  infer = TRUE,
+  adjust = "none"
+)
+# adjusted p-value
+switch_stage1.gee_emm_inter_c_fdr <- update(
+  switch_stage1.gee_emm_inter_c,
+  adjust = "fdr"
+)
+
+#----effect sizes and summary
+switch_stage1.gee_emm_inter_c.es <- summary(switch_stage1.gee_emm_inter_c) |> 
+  dplyr::mutate(
+    # adjusted p-values
+    p.value.fdr = summary(switch_stage1.gee_emm_inter_c_fdr)$p.value
+  ) |> 
+  dplyr::select(-null) |> 
+  dplyr::relocate(asymp.LCL:asymp.UCL, .after = SE)
+
+# table
+switch_stage1.gee_emm_inter_c.es |>
+  dplyr::rename(
+    se = SE,
+    z = z.ratio,
+    p = p.value,
+    p_fdr = p.value.fdr,
+    odds_ratio = odds.ratio,
+    or_ci_lb = asymp.LCL,
+    or_ci_ub = asymp.UCL
+  ) |> 
+kableExtra::kbl(digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+### Stage 2
+
+#### Descriptive statistics
+
+```{r stats_learn_stage2_switch_dstats_df}
+#| echo: false
+
+#----STAGE 2: HIGH-VALUE OPTION CHOICES
+# DATAFRAMES
+# by phase*condition
+# all participants
+df.switch_stage2_dstats_all <- dstats_summary(
+  data = df.learn_agg_all,
+  group_vars = c("phase", "condition", "excl_attcheck"),
+  dv = "stage2_switch"
+)
+# without excluded participants (if exclusion == TRUE)
+df.switch_stage2_dstats <- dstats_summary(
+  data = df.learn_agg,
+  group_vars = c("phase", "condition"),
+  dv = "stage2_switch"
+)
+
+# by block*condition
+# all participants
+df.switch_stage2_block_dstats_all <- dstats_summary(
+  data = df.learn_block_agg_all,
+  group_vars = c("block", "condition", "excl_attcheck"),
+  dv = "stage2_switch"
+)
+# without excluded participants (if exclusion == TRUE)
+df.switch_stage2_block_dstats <- dstats_summary(
+  data = df.learn_block_agg,
+  group_vars = c("block", "condition"),
+  dv = "stage2_switch"
+)
+```
+
+##### By phase and condition
+
+Table of descriptive statistics for stage 2 switch behavior across phases (acquisition vs. extinction) and condition (valued vs. (to-be-)devalued casino)
+
+```{r stats_learn_stage2_switch_dstats_tab_phasecond}
+#| echo: false
+
+kableExtra::kbl(df.switch_stage2_dstats_all, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+##### By block and condition
+
+Table of descriptive statistics for stage 2 switch behavior across block (1-4) and condition (valued vs. (to-be-)devalued casino)
+
+```{r stats_learn_stage2_switch_dstats_tab_blockcond}
+#| echo: false
+
+kableExtra::kbl(df.switch_stage2_block_dstats_all, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+#### Descriptive plots
+
+##### By phase and condition
+
+Plot average proportion of stage 1 enter decisions by condition (valued vs. (to-be-)devalued casino) and phase (acquisition vs. extinction)
+
+```{r stats_learn_stage2_switch_plot_condphase}
+#| echo: false
+#| warning: false
+
+#----RAINCLOUD PLOTS
+# PHASE*CONDITION
+switch_stage2_condphase.plot <- ggplot(
+  data = df.learn_agg,
+  aes(
+    x = condition,
+    y = stage2_switch,
+    color = condition,
+    fill = condition
+  )
+) +
+  ggrain::geom_rain(
+    rain.side = "f",
+    id.long.var = "participant_id",
+    boxplot.args = list(
+      color = "black",
+      linewidth = .75,
+      notch = TRUE,
+      outlier.shape = NA,
+      show.legend = FALSE
+    ),
+    boxplot.args.pos = list(
+      width = .2,
+      position = position_nudge(x = c(-.3, .3))
+    ),
+    line.args = list(
+      alpha = .1,
+      color = "dimgray",
+      linewidth = 2/3
+    ),
+    line.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    point.args = list(
+      alpha = 1/3,
+      size = 2,
+      show.legend = FALSE
+    ),
+    point.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    violin.args = list(
+      alpha = .5,
+      color = NA,
+      adjust = 1.5,
+      quantiles = FALSE,
+      trim = FALSE
+    ),
+    violin.args.pos = list(
+      position = position_nudge(
+        x = c(
+          rep(-.3,256*2), 
+          rep(-.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2)
+        )
+      )
+    )
+  ) +
+  geom_crossbar(
+    data = df.switch_stage2_dstats,
+    aes(
+      y = mean,
+      ymin = ci95.lb,
+      ymax = ci95.ub
+    ),
+    stat = "identity",
+    color = "black",
+    alpha = 2/3,
+    width = .3,
+    show.legend = FALSE
+  ) +
+  facet_grid(
+    ~ phase, 
+    labeller = labeller(
+      phase = c(
+        acquisition = "Acquisition", 
+        extinction = "Extinction"
+      )
+    ),
+    switch = "x"
+  ) +
+  labs(
+    x = "Phase", 
+    y = "Proportion of switch (stage 2)"
+  ) +
+  guides(color = "none") +
+  scale_y_continuous(
+    breaks = seq(0,1,.2), 
+    limits = c(0,1), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = NULL, 
+    begin = vir_begin, 
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill"),
+    labels = c("Valued", "Devalued")
+  ) +
+  plot.theme +   
+  theme(
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    strip.placement = "outside", 
+    strip.text.x = element_text(size = 16, face = "plain")
+  ) +
+  coord_cartesian(clip = "off")
+switch_stage2_condphase.plot
+```
+
+##### By block and condition
+
+Plot average proportion of stage 2 switch behavior by condition (valued vs. (to-be-)devalued casino) and block (1-4)
+
+```{r stats_learn_stage2_switch_plot_condblock}
+#| echo: false
+#| warning: false
+
+# BLOCK*CONDITION
+switch_stage2_condblock.plot <- ggplot(
+  data = df.learn_block_agg,
+  aes(
+    x = condition,
+    y = stage2_switch,
+    color = condition,
+    fill = condition
+  )
+) +
+  ggrain::geom_rain(
+    rain.side = "f",
+    id.long.var = "participant_id",
+    boxplot.args = list(
+      color = "black",
+      linewidth = .75,
+      notch = TRUE,
+      outlier.shape = NA,
+      show.legend = FALSE
+    ),
+    boxplot.args.pos = list(
+      width = .2,
+      position = position_nudge(x = c(-.3, .3))
+    ),
+    line.args = list(
+      alpha = .1,
+      color = "dimgray",
+      linewidth = 2/3
+    ),
+    line.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    point.args = list(
+      alpha = 1/3,
+      size = 2,
+      show.legend = FALSE
+    ),
+    point.args.pos = list(
+      position = position_jitter(
+        width = .1, 
+        seed = seed
+      )
+    ),
+    violin.args = list(
+      alpha = .5,
+      color = NA,
+      adjust = 1.5,
+      quantiles = FALSE,
+      trim = FALSE
+    ),
+    violin.args.pos = list(
+      position = position_nudge(
+        x = c(
+          rep(-.3,256*2), 
+          rep(-.3,256*2),
+          rep(-.3,256*2), 
+          rep(-.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2),
+          rep(.3,256*2)
+        )
+      )
+    )
+  ) +
+  geom_crossbar(
+    data = df.switch_stage2_block_dstats,
+    aes(
+      y = mean,
+      ymin = ci95.lb,
+      ymax = ci95.ub
+    ),
+    stat = "identity",
+    color = "black",
+    alpha = 2/3,
+    width = .3,
+    show.legend = FALSE
+  ) +
+  facet_grid(
+    ~ block, 
+    labeller = labeller(
+      block = c(
+        block1 = "Block 1", 
+        block2 = "Block 2",
+        block3 = "Block 3",
+        block4 = "Block 4"
+      )
+    ),
+    switch = "x"
+  ) +
+  labs(
+    x = "Block", 
+    y = "Proportion of switch (stage 2)"
+  ) +
+  guides(color = "none") +
+  scale_y_continuous(
+    breaks = seq(0,1,.2), 
+    limits = c(0,1), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = NULL, 
+    begin = vir_begin, 
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill"),
+    labels = c("Valued", "Devalued")
+  ) +
+  plot.theme +   
+  theme(
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    strip.placement = "outside", 
+    strip.text.x = element_text(size = 16, face = "plain")
+  ) +
+  coord_cartesian(clip = "off")
+switch_stage2_condblock.plot
+```
+
+#### Generalized mixed-effects logistic regression
+
+Compute generalized mixed-effects logistic regression (GLME) to estimate participant-specific (conditional) effects with:
+
+-   stage-2 switch behavior as the dependent variable
+
+-   phase (acquisition vs. extinction) and condition (valued vs.
+devalued) as fixed effects
+
+-   random intercepts for participants and by-participant random slopes
+for the interaction between phase and condition as random effects
+
+##### Model
+
+```{r stats_learn_stage2_switch_glmer}
+#----GLME MODEL
+# RUN MODEL
+switch_stage2.glmer <- lme4::glmer(
+  stage2_switch ~ phase*condition + (phase*condition|participant_id),
+  data = df.learn,
+  family = binomial(link = "logit"),
+  control = glmerControl(
+    optimizer = "bobyqa",
+    optCtrl = list(maxfun = 1e6)
+  )
+)
+
+# summary
+switch_stage2.glmer_sum <- summary(switch_stage2.glmer)
+switch_stage2.glmer_sum
+
+# parameters
+switch_stage2.glmer_param <- parameters::model_parameters(
+  switch_stage2.glmer,
+  exponentiate = TRUE
+)
+switch_stage2.glmer_param
+
+# icc
+performance::icc(switch_stage2.glmer)
+
+# performance
+switch_stage2.glmer_perf <- performance::model_performance(
+  switch_stage2.glmer,
+  max.overlaps = 1e6
+)
+switch_stage2.glmer_perf
+
+
+# ANOVA (TYPE-II)
+switch_stage2.glmer_aov <- car::Anova(
+  switch_stage2.glmer,
+  type = "II"
+)
+# table
+kableExtra::kbl(switch_stage2.glmer_aov, digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+
+# EFFECT SIZES
+switch_stage2.glmer_r2 <- r2glmm::r2beta(
+  switch_stage2.glmer,
+  method = "sgv"
+)
+switch_stage2.glmer_r2
+```
+
+##### Residuals
+
+```{r stats_learn_stage2_switch_glmer_resid}
+#| echo: false
+#| fig-width: 12
+#| fig-height: 9
+
+#----RESIDUALS
+# DATAFRAME
+df.switch_stage2.glmer_r <- data.frame(
+  resid = residuals(switch_stage2.glmer),
+  std_resid = scale(residuals(switch_stage2.glmer)),
+  fitted = fitted(switch_stage2.glmer),
+  fitted_logit = (log(fitted.values(switch_stage2.glmer)/(1-fitted.values(switch_stage2.glmer)))),
+  phase = df.learn$phase[!is.na(df.learn$stage2_switch)],
+  condition = df.learn$condition[!is.na(df.learn$stage2_switch)]
+)
+
+# FIXED EFFECTS
+# histogram
+switch_stage2.glmer_r.hist <- ggplot(
+  data = df.switch_stage2.glmer_r,
+  aes(x = resid)
+) +
+  geom_histogram(
+    aes(y = after_stat(density)),
+    color = "black",
+    fill = NA
+  ) +
+  geom_density(
+    color = "dimgray",
+    fill = "dimgray",
+    alpha = 1/3
+  ) +
+  labs(
+    x = "Residuals",
+    y = "Density"
+  )
+
+# qq plot
+switch_stage2.glmer_r.qq <- ggplot(
+  data = df.switch_stage2.glmer_r,
+  aes(sample = resid)
+) +
+  stat_qq() +
+  stat_qq_line() +
+  labs(
+    x = "Normal theoretical quantiles",
+    y = "Residuals"
+  )
+
+# scatterplot of residuals as f(fitted) - linear relationship
+switch_stage2.glmer_r.linear <- ggplot(
+  data = df.switch_stage2.glmer_r,
+  aes(
+    x = fitted, 
+    y = resid
+  )
+) +
+  geom_hline(
+    aes(yintercept = 0),
+    linetype = "dashed"
+  ) +
+  geom_point(
+    aes(
+      col = condition,
+      shape = phase
+    ),
+    alpha = 2/3
+  ) +
+  geom_smooth() +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Fitted values",
+    y = "Residuals"
+  )
+
+# scatteplot of residuals as f(sqrt(abs(fitted))) - homogeneity of variances
+switch_stage2.glmer_r.homovar <- ggplot(
+  data = df.switch_stage2.glmer_r,
+  aes(
+    x = fitted,
+    y = sqrt(abs(std_resid))
+  )
+) +
+  geom_point(
+    aes(
+      col = condition,
+      shape = phase
+    ),
+    alpha = 2/3
+  ) +
+  geom_smooth() +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Fitted values",
+    y = expression(sqrt(abs("Standardized residuals")))
+  )
+
+# boxplot of residuals by condition
+switch_stage2.glmer_r.cond <- ggplot(
+  data = df.switch_stage2.glmer_r,
+  aes(
+    x = condition,
+    y = resid,
+    color = condition
+  )
+) +
+  geom_boxplot(alpha = .5) +
+  scale_color_viridis_d(
+    begin = vir_begin,
+    end = vir_end,
+    direction = -1,
+    option = vir_opt,
+    aesthetics = c("color", "fill")
+  ) +
+  labs(
+    x = "Condition",
+    y = "Residuals"
+  ) 
+
+# boxplot of residuals by phase
+switch_stage2.glmer_r.phase <- ggplot(
+  data = df.switch_stage2.glmer_r,
+  aes(
+    x = phase,
+    y = resid,
+  )
+) +
+  geom_boxplot(alpha = .5) +
+  labs(
+    x = "Phase",
+    y = "Residuals"
+  ) 
+
+# show residual plots
+cowplot::plot_grid(
+  switch_stage2.glmer_r.hist,
+  switch_stage2.glmer_r.qq,
+  switch_stage2.glmer_r.linear,
+  switch_stage2.glmer_r.homovar,
+  switch_stage2.glmer_r.cond,
+  switch_stage2.glmer_r.phase
+)
+#-------------------------------------------------------------------------------
+# RANDOM EFFECTS
+switch_stage2.glmer_r.ranef <- lattice::dotplot(
+  ranef(
+    switch_stage2.glmer,
+    condVar = TRUE
+  )
+)
+switch_stage2.glmer_r.ranef
+#-------------------------------------------------------------------------------
+# MODEL CHECK
+switch_stage2.glmer_check <- performance::check_model(switch_stage2.glmer)
+switch_stage2.glmer_check
+```
+
+##### Follow-up comparisons
+
+Compute follow-up comparisons and marginal means
+
+```{r stats_learn_stage2_switch_glmer_cont}
+#----MAIN EFFECT OF PHASE
+# EMMEANS
+switch_stage2.glmer_emm_phase <- emmeans::emmeans(
+  switch_stage2.glmer,
+  specs = "phase",
+  type = "response"
+)
+switch_stage2.glmer_emm_phase
+
+
+#----MAIN EFFECT OF CONDITION
+# EMMEANS
+switch_stage2.glmer_emm_cond <- emmeans::emmeans(
+  switch_stage2.glmer,
+  specs = "condition",
+  type = "response"
+)
+switch_stage2.glmer_emm_cond
+
+
+#----PLANNED CONTRASTS FOR INTERACTION PHASE*CONDITION
+# EMMEANS
+switch_stage2.glmer_emm_inter <- emmeans::emmeans(
+  switch_stage2.glmer,
+  ~ phase*condition,
+  type = "response"
+)
+switch_stage2.glmer_emm_inter
+
+# FOLLOW-UP COMPARISONS
+# unadjusted p-values
+switch_stage2.glmer_emm_inter_c <- emmeans::contrast(
+  switch_stage2.glmer_emm_inter,
+  method = "pairwise",
+  infer = TRUE,
+  adjust = "none"
+)
+# adjusted p-values
+switch_stage2.glmer_emm_inter_c_fdr <- update(
+  switch_stage2.glmer_emm_inter_c,
+  adjust = "fdr"
+)
+
+#----effect sizes and summary
+switch_stage2.glmer_emm_inter_c.es <- summary(switch_stage2.glmer_emm_inter_c) |> 
+  dplyr::mutate(
+    # adjusted p-values
+    p.value.fdr = summary(switch_stage2.glmer_emm_inter_c_fdr)$p.value
+  ) |> 
+  dplyr::select(-null) |> 
+  dplyr::relocate(asymp.LCL:asymp.UCL, .after = SE)
+
+# table
+switch_stage2.glmer_emm_inter_c.es |>
+  dplyr::rename(
+    se = SE,
+    z = z.ratio,
+    p = p.value,
+    p_fdr = p.value.fdr,
+    odds_ratio = odds.ratio,
+    or_ci_lb = asymp.LCL,
+    or_ci_ub = asymp.UCL
+  ) |> 
+kableExtra::kbl(digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+#### Generalized estimating equations
+
+Compute generalized estimating equations (GEE) to assess population (marginal) effects with: 
+
+- stage-2 switch behavior as the dependent variable 
+
+- phase (acquisition vs. extinction) and condition (valued vs. devalued) as fixed effects
+
+##### Model
+
+```{r stats_learn_stage2_switch_gee}
+#| warning: false
+
+#----GEE MODEL
+# RUN MODEL
+switch_stage2.gee <- glmtoolbox::glmgee(
+  stage2_switch ~ phase*condition,
+  id = interaction(participant_id, condition),
+  waves = trial_cond_count,
+  data = df.learn,
+  family = binomial(link = "logit"),
+  corstr = "Exchangeable"
+)
+
+# summary
+switch_stage2.gee_sum <- capture.output(summary(switch_stage2.gee))
+# print without working correlation
+cat(switch_stage2.gee_sum[1:(grep("^Working correlation", switch_stage2.gee_sum))], sep = "\n")
+
+# parameters
+switch_stage2.gee_param <- parameters::model_parameters(
+  switch_stage2.gee,
+  exponentiate = TRUE
+)
+switch_stage2.gee_param
+
+# REDUCED MODELS
+# additive model (main effects without interaction)
+switch_stage2.gee_add <- update(switch_stage2.gee, . ~ phase + condition)
+# phase main effect
+switch_stage2.gee_phase <- update(switch_stage2.gee_add, . ~ phase)
+# condition main effect
+switch_stage2.gee_cond <- update(switch_stage2.gee_add, . ~ condition)
+
+# ANOVA (TYPE-II)
+# phase main effect
+switch_stage2.gee_aov_phase <- anova(switch_stage2.gee_cond, switch_stage2.gee_add)
+# condition main effect
+switch_stage2.gee_aov_cond <- anova(switch_stage2.gee_phase, switch_stage2.gee_add)
+# phase*condition interaction effect
+switch_stage2.gee_aov_inter <- anova(switch_stage2.gee_add, switch_stage2.gee)
+
+# table
+switch_stage2.gee_aov <- rbind(
+  switch_stage2.gee_aov_phase,
+  switch_stage2.gee_aov_cond,
+  switch_stage2.gee_aov_inter
+)
+rownames(switch_stage2.gee_aov) <- c("phase", "condition", "phase:condition")
+kableExtra::kbl(switch_stage2.gee_aov, digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+##### Residuals
+
+```{r stats_learn_stage2_switch_gee_resid}
+#----RESIDUALS
+# DEVIANCE
+plot(
+  fitted(switch_stage2.gee),
+  residuals(switch_stage2.gee, type = "deviance"),
+  xlab = "Fitted values",
+  ylab = "Deviance residuals",
+  pch = 16
+)
+
+# MAHALANOBIS DISTANCE
+plot(
+  residuals(switch_stage2.gee, type = "mahalanobis"),
+  type = "h",
+  xlab = "Cluster index",
+  ylab = "Mahalanobis distance"
+)
+```
+
+##### Follow-up comparisons
+
+Compute follow-up comparisons and marginal means
+
+```{r stats_learn_stage2_switch_gee_cont}
+#----MAIN EFFECT OF PHASE
+# EMMEANS
+switch_stage2.gee_emm_phase <- emmeans::emmeans(
+  switch_stage2.gee,
+  specs = "phase",
+  type = "response"
+)
+switch_stage2.gee_emm_phase
+
+
+#----MAIN EFFECT OF CONDITION
+# EMMEANS
+switch_stage2.gee_emm_cond <- emmeans::emmeans(
+  switch_stage2.gee,
+  specs = "condition",
+  type = "response"
+)
+switch_stage2.gee_emm_cond
+
+
+#----FOLLOW-UP COMPARISONS FOR INTERACTION PHASE*CONDITION
+# EMMEANS
+switch_stage2.gee_emm_inter <- emmeans::emmeans(
+  switch_stage2.gee,
+  ~ phase*condition,
+  type = "response"
+)
+switch_stage2.gee_emm_inter
+
+# FOLLOW-UP COMPARISONS
+# unadjusted p-value
+switch_stage2.gee_emm_inter_c <- emmeans::contrast(
+  switch_stage2.gee_emm_inter,
+  method = "pairwise",
+  infer = TRUE,
+  adjust = "none"
+)
+# adjusted p-value
+switch_stage2.gee_emm_inter_c_fdr <- update(
+  switch_stage2.gee_emm_inter_c,
+  adjust = "fdr"
+)
+
+#----effect sizes and summary
+switch_stage2.gee_emm_inter_c.es <- summary(switch_stage2.gee_emm_inter_c) |> 
+  dplyr::mutate(
+    # adjusted p-values
+    p.value.fdr = summary(switch_stage2.gee_emm_inter_c_fdr)$p.value
+  ) |> 
+  dplyr::select(-null) |> 
+  dplyr::relocate(asymp.LCL:asymp.UCL, .after = SE)
+
+# table
+switch_stage2.gee_emm_inter_c.es |>
+  dplyr::rename(
+    se = SE,
+    z = z.ratio,
+    p = p.value,
+    p_fdr = p.value.fdr,
+    odds_ratio = odds.ratio,
+    or_ci_lb = asymp.LCL,
+    or_ci_ub = asymp.UCL
+  ) |> 
+kableExtra::kbl(digits = 3) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+## Task duration
+
+Compute mean duration of the choice-based extinction task
+
+<See Methods, section "Procedure", "*Choice-based extinction task*", p. 35)>
+
+```{r stats_learn_task-duration_dstats}
+#----LEARNING TASK DURATION
+# DATAFRAME
+df.learn_duration_all <- dstats_summary(
+  data = df.learn_all,
+  group_vars = ("excl_attcheck"),
+  dv = "task_time"
+)
+
+# TABLE
+kableExtra::kbl(df.learn_duration_all, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+
+# DURATION IN MIN
+sprintf(
+  "Mean task duration in min: %.2f ± %.2f", 
+  df.learn_duration_all$mean[1]/60,
+  df.learn_duration_all$sd[1]/60
+)
+```
+
+## Task ratings
+
+Compute and visualize descriptive statistics for the ratings collected after the choice-based extinction task. For these ratings, participants were asked to rate on a 5-point Likert scale:
+
+- How difficult the task was (from 1 = *very difficult* to 5 = *very easy*)
+
+- How engaged they were during the task (from 1 = *not at all* to 5 = *extremely*)
+
+- How important it was to them to perform well in the task (from 1 = *not at all* to 5 = *extremely*)
+
+<See Methods, section "Procedure", "*Choice-based extinction task*", p. 36)>
+
+### Descriptive statistics
+
+```{r stats_learn_task-ratings_dstats}
+#----LEARNING TASK RATINGS
+# DATAFRAME
+df.learn_ratings_dstats_all <- dstats_summary(
+  data = df.learn_ratings_all,
+  group_vars = c("scale", "excl_attcheck"),
+  dv = c("rating")
+)
+
+# TABLE
+kableExtra::kbl(df.learn_ratings_dstats_all, digits = 2) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+### Descriptive plots
+
+```{r stats_learn_task-ratings_dstats_plot}
+#| echo: false
+#| warning: false
+#| fig-width: 12
+
+#----RAINCLOUD PLOT
+task_ratings.plot <- ggplot(
+  data = df.learn_ratings_all,
+  aes(
+    x = factor(excl_attcheck),
+    y = rating,
+    color = factor(excl_attcheck),
+    fill = factor(excl_attcheck)
+  )
+) +
+  ggrain::geom_rain(
+    rain.side = "f",
+    id.long.var = "participant_id",
+    boxplot.args = list(
+      color = "black",
+      linewidth = .75,
+      notch = TRUE,
+      outlier.shape = NA,
+      show.legend = FALSE
+    ),
+    boxplot.args.pos = list(
+      width = .2,
+      position = position_nudge(x = c(-.4,.4))
+    ),
+    line.args = list(
+      alpha = .1,
+      color = "dimgray",
+      linewidth = 2/3
+    ),
+    point.args = list(
+      alpha = 1/3,
+      size = 2,
+      show.legend = FALSE
+    ),
+    point.args.pos = list(
+      position = position_jitter(width = .15, height = 0, seed = seed)
+    ),
+    violin.args = list(
+      alpha = .5,
+      color = NA,
+      adjust = 1.5,
+      quantiles = FALSE,
+      trim = FALSE
+    ),
+    violin.args.pos = list(
+      position = position_nudge(
+        x = c(
+          rep(-.4,256*2),
+          rep(-.4,256*2),
+          rep(-.4,256*2),
+          rep(.4,256*2),
+          rep(.4,256*2),
+          rep(.4,256*2)
+        )
+      )
+    )
+  ) +
+  geom_crossbar(
+    data = df.learn_ratings_dstats_all,
+    aes(
+      y = mean,
+      ymin = ci95.lb,
+      ymax = ci95.ub
+    ),
+    stat = "identity",
+    color = "black",
+    alpha = 2/3,
+    width = .3,
+    show.legend = FALSE
+  ) +
+  facet_grid(~ scale) +
+  labs(
+    x = "Exclusion (failed attention check)",
+    y = "Rating"
+  ) +
+  guides(color = "none", fill = "none") +
+  scale_y_continuous(
+    breaks = seq(1,5,1),
+    limits = c(1,5),
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = NULL,
+    begin = vir_begin,
+    end = vir_end,
+    option = vir_opt2,
+    aesthetics = c("color", "fill")
+  ) +
+  coord_cartesian(clip = "off") +
+  plot.theme
+
+# remove notch > max
+task_ratings.plot_build <- ggplot_build(task_ratings.plot)
+task_ratings.plot_build$data[[3]]$notchlower[1] <- task_ratings.plot_build$data[[3]]$lower[1]
+task_ratings.plot_build$data[[3]]$notchupper[3] <- task_ratings.plot_build$data[[3]]$upper[3]
+task_ratings.plot_build$data[[3]]$notchupper[4] <- task_ratings.plot_build$data[[3]]$upper[4]
+task_ratings.plot_build$data[[3]]$notchupper[5] <- task_ratings.plot_build$data[[3]]$upper[5]
+task_ratings.plot_build$data[[3]]$notchupper[6] <- task_ratings.plot_build$data[[3]]$upper[6]
+task_ratings.plot_ggtable <- ggplot_gtable(task_ratings.plot_build)
+task_ratings.plot2 <- cowplot::ggdraw(task_ratings.plot_ggtable)
+
+
+#----PROPORTION PLOT
+task_ratings.plot_prop <- ggplot(
+  data = df.learn_ratings_all,
+  aes(
+    x = factor(excl_attcheck),
+    fill = factor(rating)
+  )
+) +
+  geom_bar(position = "fill") +
+  facet_grid(~ scale) +
+  scale_y_continuous(
+    labels = scales::percent_format()
+  ) +
+  scale_fill_viridis_d(
+    name = "Rating",
+    option = vir_opt2,
+    direction = -1
+  ) +
+  labs(
+    x = "Exclusion (failed attention check)",
+    y = "Proportion"
+  ) +
+  plot.theme
+
+
+#----PRINT COMBINED PLOT
+task_ratings.plot_combo <- cowplot::plot_grid(
+  task_ratings.plot2,
+  task_ratings.plot_prop
+)
+task_ratings.plot_combo
+```

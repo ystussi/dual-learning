@@ -1,0 +1,2217 @@
+---
+title: "DUPALE - QUESTIONNAIRE DATA ANALYSIS"
+
+date: last-modified
+
+author: 
+  - name: "Yoann Stussi"
+    orcid: 0000-0002-8601-6737
+    affiliations:
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+      - name: "Department of Psychology, FPSE, University of Geneva"
+  - name: "Yvain Tisserand"
+    orcid: 0000-0001-9027-6497
+    affiliations:
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+  - name: "Maël Lebreton"
+    orcid: 0000-0002-2071-4890
+    affiliations:
+      - name: "Paris-Jourdan Sciences Économiques UMR8545, CNRS & Paris School of Economics"
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+  - name: "Stefano Palminteri"
+    orcid: 0000-0001-5768-6646
+    affiliations:
+      - name: "Département d’Études Cognitives, Ecole Normale Supérieure, Université de Recherche Paris Sciences et Lettres"
+      - name: "Laboratoire de Neurosciences Cognitives et Computationnelles, Institut National de la Santé et de la Recherche Médicale"
+  - name: "Eva R. Pool"
+    orcid: 0000-0001-5929-1007
+    affiliations:
+      - name: "Swiss Center for Affective Sciences, Campus Biotech, University of Geneva"
+      - name: "Department of Psychology, FPSE, University of Geneva"
+
+execute: 
+  echo: true
+  message: false
+  cache: true
+  
+format:
+  html:
+    self-contained: true
+    keep_md: true
+    toc: true
+    toc-depth: 7
+    fig-width: 9
+    fig-height: 6
+    fig-retina: 1
+    fig-align: center
+    dip: 600
+---
+
+Code for scoring and visualization of questionnaire data for the project "Computational signatures of extinction trajectories in choice behavior"
+
+<!----------------------------------------------------------------------------->
+
+***
+# **SETUP**
+***
+
+## Packages
+
+Load the libraries necessary for analysis and plotting
+
+```{r packages}
+if (!require(pacman)) {
+  install.packages("pacman")
+  library(pacman)
+}
+pacman::p_load(
+  here,
+  knitr,
+  rmarkdown,
+  kableExtra,
+  utils,
+  devtools,
+  tidyverse,
+  Hmisc,
+  MBESS,
+  psych, 
+  GPArotation, 
+  lavaan, 
+  semTools, 
+  nFactors, 
+  RGenData,
+  factoextra,
+  fpc,
+  mclust,
+  cowplot, 
+  GGally, 
+  lattice, 
+  ggrain, 
+  corrplot,
+  viridis, 
+  RColorBrewer
+)
+```
+
+## R and knitr setup
+
+Define global knitr options and set project root for reproducible file paths
+
+```{r setup}
+# global knitr default options
+knitr::opts_chunk$set(
+  cache.lazy = FALSE,
+  dev = "png", 
+  dev.args = list(png = list(type = "cairo-png"))
+)
+
+# set project root
+here::i_am("code/analysis/03_phenotyping/dupale_exp1_questionnaires.qmd")
+```
+
+## Session information
+
+Print the session information
+
+```{r sessionInfo}
+utils::sessionInfo()
+```
+
+## Aesthetics
+
+Define the general aesthetics for the plots (plot theme)
+
+```{r plot_theme}
+#----PLOT THEME
+plot.theme <- theme_classic(
+  base_size = 16, 
+  base_family = "Helvetica"
+) + 
+  theme(
+    strip.text.x = element_text(face = "bold"), 
+    strip.background = element_blank(),
+    legend.justification = c(1,1), 
+    legend.position = "right",
+    legend.text = element_text(size = 14),
+    axis.title.x = element_text(size = 16, face = "bold"),
+    axis.title.y = element_text(size = 16, face = "bold"),
+    axis.text.x = element_text(size = 14),
+    axis.text.y = element_text(size = 14)
+  )
+
+
+#----VIRIDIS OPTIONS
+vir_begin = .1
+vir_end = .9
+vir_opt = "cividis"
+vir_opt2 = "rocket"
+```
+
+## Parameters
+
+Define seed for rng and set data exclusion
+
+```{r param}
+#----REPRODUCIBILITY IN RANDOM SAMPLING AND SIMULATIONS
+# SEED
+seed = 1414
+
+
+#----DATA EXCLUSION
+# PARTICIPANTS
+# exclude participants with failed attention checks
+exclusion = TRUE
+
+
+#----CONFIDENCE INTERVALS AROUND RELIABILITY INDICES
+# COMPUTE CIs
+compute_rel_ci = TRUE
+```
+
+<!----------------------------------------------------------------------------->
+
+***
+# **DIRECTORIES, DATA FILES, & FUNCTIONS**
+***
+
+## Directories
+
+Define the different directories where the data files are located
+
+```{r dir}
+#----SET WORKING DIRECTORY
+dir.home <- here::here()
+
+
+#----DIRECTORIES
+dir.code <- here::here(dir.home, "code", "analysis", "03_phenotyping")
+dir.fun <- here::here(dir.home, "code", "fun")
+dir.phenotype <- here::here(dir.home, "data", "phenotype")
+dir.data <- here::here(dir.home, "data")
+```
+
+## Files
+
+List the data file(s) from the data directory
+
+```{r files}
+#----LIST FILES
+# QUESTIONNAIRES
+file.quest <- list.files(
+  path = dir.phenotype, 
+  pattern = "phenotype",
+  full.names = TRUE,
+  recursive = TRUE
+)
+
+# PARTICIPANT FILE
+file.participant <- list.files(
+  path = dir.data,
+  pattern = "participants.tsv",
+  full.names = TRUE,
+  recursive = TRUE
+)
+```
+
+<!----------------------------------------------------------------------------->
+
+***
+# **DATAFRAMES**
+***
+
+## Load and compile data
+
+Load and compile data files in a data frame
+
+```{r df}
+#----LOAD DATA
+# QUESTIONNAIRE DATA
+df.quest_all <- readr::read_tsv(
+  file.quest,
+  show_col_types = FALSE,
+  na = "n/a"
+)
+
+# PARTICIPANTS
+df.participant <- readr::read_tsv(
+  file.participant,
+  show_col_types = FALSE,
+  na = "n/a"
+)
+
+
+#----JOIN DATAFRAMES
+df.quest_all <- dplyr::left_join(
+  df.quest_all,
+  df.participant
+) |> 
+  # exclusion based on attention checks
+  dplyr::mutate(
+    excl_attcheck = dplyr::case_when(
+      is.na(task_attcheck_acc) | is.na(quest_attcheck_acc) ~ 1,
+      task_attcheck_acc == 0 | quest_attcheck_acc == 0 ~ 1,         
+      TRUE ~ 0                                                      
+    )
+  )
+```
+
+## Data exclusion
+
+Determine whether to exclude participants who failed attention checks during the choice-based extinction task and/or the questionnaires
+
+```{r df_exclusion}
+#----DATA EXCLUSION
+# DATAFRAME LIST
+dfs <- list(
+  quest = df.quest_all
+)
+
+# DETERMINE EXCLUSION
+if (exclusion == TRUE) {
+  # exclude participants who failed attention checks
+  dfs <- purrr::map(
+    dfs,
+    ~ dplyr::filter(.x, excl_attcheck == 0)
+  )
+}
+
+# ASSIGN DATAFRAME
+# questionnaires
+df.quest <- dfs$quest
+```
+
+<!----------------------------------------------------------------------------->
+
+***
+# **QUESTIONNAIRE SCORING**
+***
+
+## State-Trait Inventory for Cognitive and Somatic Anxiety (STICSA) - Trait version
+
+- English version:
+  - [Grös et al., 2007](https://doi.org/10.1037/1040-3590.19.4.369)
+  - [Ree et al., 2008](https://doi.org/10.1017/S1352465808004232)
+
+***
+
+Questionnaire information:
+
+- Number of items: 21
+- Coding scale: from 1 to 4
+  - 1 = Almost never
+  - 2 = Occasionally
+  - 3 = Often
+  - 4 = Almost always
+- No reverse-coded items
+- Subscales:
+  - Cognitive anxiety: sum of items 3,4,5,9,10,11,13,16,17,19; range = \[10, 40\]
+  - Somatic anxiety: sum of items 1,2,6,7,8,12,14,15,18,20,21; range = \[11, 44\]
+
+***
+
+### Scoring
+
+```{r sticsa-t_scoring}
+#-------------------------------------------------------------------------------
+# TRAIT COGNITIVE & SOMATIC ANXIETY (STICSA-T)
+#-------------------------------------------------------------------------------
+#----ITEMS
+sticsa_items <- paste0("sticsa_", sprintf("%02d", 1:21))
+
+# COGNITIVE ANXIETY
+sticsa_cog_items <- c(
+  "sticsa_03", "sticsa_04", "sticsa_05", "sticsa_09", "sticsa_10",
+  "sticsa_11", "sticsa_13", "sticsa_16", "sticsa_17", "sticsa_19"
+)
+
+# SOMATIC ANXIETY
+sticsa_som_items <- c(
+  "sticsa_01", "sticsa_02", "sticsa_06", "sticsa_07", "sticsa_08",
+  "sticsa_12", "sticsa_14", "sticsa_15", "sticsa_18", "sticsa_20",
+  "sticsa_21"
+)
+
+
+#----DATAFRAME
+df.sticsa <- df.quest |> 
+  dplyr::select(all_of(sticsa_items))
+
+
+#----MISSING VALUES
+unlist(apply(is.na(df.sticsa), 2, which))
+
+
+#----DATA IMPUTATION
+# set seed for reproducibility
+set.seed(seed)
+
+# data imputation
+sticsa_fmla <- as.formula(paste("~", paste(sticsa_items, collapse = "+")))
+sticsa_imp <- Hmisc::aregImpute(
+  formula = sticsa_fmla, 
+  data = df.sticsa, 
+  nk = 0,
+  n.impute = 50
+)
+sticsa_imp
+
+#----impute median
+# imputed datasets
+sticsa_imp.list <- lapply(1:50, function(i) {
+
+  Hmisc::impute.transcan(
+    sticsa_imp,
+    imputation = i,
+    data = df.sticsa,
+    list.out = TRUE,
+    pr = FALSE,
+    check = FALSE
+  ) |>
+    as.data.frame()
+
+})
+
+# start from the original data
+df.sticsa_imp <- df.sticsa
+
+# replace missing values by the median across the 50 imputations
+for (v in names(df.sticsa)) {
+
+  # imputed values
+  sticsa_imp.values <- sapply(
+    sticsa_imp.list,
+    function(x) x[[v]]
+  )
+  # median across imputations
+  med.imp <- apply(
+    sticsa_imp.values,
+    1,
+    median
+  )
+  # replace only missing values
+  idx <- is.na(df.sticsa[[v]])
+
+  df.sticsa_imp[idx, v] <- med.imp[idx]
+}
+
+#----SCORING
+# TRAIT COGNITIVE AND SOMATIC ANXIETY SCORES + TOTAL SCORE
+df.quest <- df.quest |> 
+  dplyr::mutate(
+    # cognitive anxiety
+    sticsa_cog = rowSums(df.sticsa_imp[,sticsa_cog_items]),
+    sticsa_cog_z = scale(sticsa_cog)[,1],
+    # somatic anxiety
+    sticsa_som = rowSums(df.sticsa_imp[,sticsa_som_items]),
+    sticsa_som_z = scale(sticsa_som)[,1],
+    # total score
+    sticsa_tot = rowSums(df.sticsa_imp),
+    sticsa_tot_z = scale(sticsa_tot)[,1]
+  )
+
+
+#----DESCRIPTIVE STATS
+sticsa_cog_dstats <- as.data.frame(psych::describe(df.quest$sticsa_cog))
+sticsa_som_dstats <- as.data.frame(psych::describe(df.quest$sticsa_som))
+sticsa_tot_dstats <- as.data.frame(psych::describe(df.quest$sticsa_tot))
+
+# DATAFRAME
+df.sticsa_dstats <- dplyr::bind_rows(sticsa_cog_dstats, sticsa_som_dstats, sticsa_tot_dstats) |> 
+  dplyr::select(-vars) |> 
+  dplyr::mutate(
+    quest = "sticsa-t",
+    scale = c("cognitive anxiety", "somatic anxiety", "total score")
+  ) |> 
+  dplyr::relocate(c("quest", "scale")) |> 
+  tibble::remove_rownames()
+
+# SUMMARY TABLE
+kableExtra::kbl(df.sticsa_dstats, digits = 2, caption = "STICSA-T") |> 
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+### Score distributions 
+
+Plot sample distributions of trait cognitive and somatic anxiety scores and total score
+
+```{r sticsa_t_plot}
+#| echo: false
+
+#----DENSITY/RAINCLOUD PLOT
+# TRAIT COGNITIVE ANXIETY
+sticsa_cog_plot <- ggplot(data = df.quest, aes(x = sticsa_cog)) +
+  geom_density(color = NA, fill = "dimgray", alpha = 1/3) +
+  geom_boxplot(
+    aes(y = 0),
+    outlier.shape = NA, 
+    notch = TRUE,
+    width = .01
+  ) +
+  geom_point(
+    aes(y = -.03, color = sex, fill = sex),
+    alpha = 2/3,
+    shape = 16, 
+    size = 3,
+    position = position_jitter(height = .015, width = 0, seed = seed)
+  ) +
+  geom_pointrange(
+    data = sticsa_cog_dstats,
+    aes(
+      x = mean, 
+      y = -.01, 
+      xmin = mean - qnorm(.975) * se, 
+      xmax = mean + qnorm(.975) * se
+    ),
+    linewidth = 1,
+    size = 1/3
+  ) +
+  labs(x = "Trait cognitive anxiety\n(STICSA-T)", y = "Density") +
+  scale_x_continuous(
+    breaks = seq(10,40,5), 
+    limits = c(10,40), 
+    expand = c(0, 0)
+  ) +
+  scale_y_continuous(
+    breaks = seq(0,.20,.05), 
+    limits = c(-.06,.20), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = "Sex", 
+    option = vir_opt, 
+    aesthetics = c("color", "fill"),
+    labels = c("F", "M")
+  ) + 
+  plot.theme + 
+  theme(legend.position = "none") +
+  coord_cartesian(clip = "off")
+
+# TRAIT SOMATIC ANXIETY
+sticsa_som_plot <- ggplot(data = df.quest, aes(x = sticsa_som)) +
+  geom_density(color = NA, fill = "dimgray", alpha = 1/3) +
+  geom_boxplot(
+    aes(y = 0),
+    outlier.shape = NA, 
+    notch = TRUE,
+    width = .01
+  ) +
+  geom_point(
+    aes(y = -.03, color = sex, fill = sex),
+    alpha = 2/3,
+    shape = 16, 
+    size = 3,
+    position = position_jitter(height = .015, width = 0, seed = seed)
+  ) +
+  geom_pointrange(
+    data = sticsa_som_dstats,
+    aes(
+      x = mean, 
+      y = -.01, 
+      xmin = mean - qnorm(.975) * se, 
+      xmax = mean + qnorm(.975) * se),
+    linewidth = 1,
+    size = 1/3
+  ) +
+  labs(x = "Trait somatic anxiety\n(STICSA-T)", y = "Density") +
+  scale_x_continuous(
+    breaks = seq(10,45,5), 
+    limits = c(10,45), 
+    expand = c(0,0)
+  ) +
+  scale_y_continuous(
+    breaks = seq(0,.20,.05), 
+    limits = c(-.05,.20), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = "Sex", 
+    option = vir_opt, 
+    aesthetics = c("color", "fill"),
+    labels = c("F", "M")
+  ) + 
+  plot.theme + 
+  guides(color = guide_legend(position = "inside")) +
+  theme(legend.position.inside = c(1,1)) +
+  coord_cartesian(clip = "off")
+
+# TOTAL SCORE
+sticsa_tot_plot <- ggplot(data = df.quest, aes(x = sticsa_tot)) +
+  geom_density(color = NA, fill = "dimgray", alpha = 1/3) +
+  geom_boxplot(
+    aes(y = 0),
+    outlier.shape = NA, 
+    notch = TRUE,
+    width = .01
+  ) +
+  geom_point(
+    aes(y = -.03, color = sex, fill = sex),
+    alpha = 2/3,
+    shape = 16, 
+    size = 3,
+    position = position_jitter(height = .015, width = 0, seed = seed)
+  ) +
+  geom_pointrange(
+    data = sticsa_tot_dstats,
+    aes(
+      x = mean, 
+      y = -.01, 
+      xmin = mean - qnorm(.975) * se, 
+      xmax = mean + qnorm(.975) * se),
+    linewidth = 1,
+    size = 1/3
+  ) +
+  labs(x = "Total score\n(STICSA-T)", y = "Density") +
+  scale_x_continuous(
+    breaks = seq(20,85,10), 
+    limits = c(20,85), 
+    expand = c(0,0)
+  ) +
+  scale_y_continuous(
+    breaks = seq(0,.20,.05), 
+    limits = c(-.05,.20), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = "Sex", 
+    option = vir_opt, 
+    aesthetics = c("color", "fill"),
+    labels = c("F", "M")
+  ) + 
+  plot.theme + 
+  coord_cartesian(clip = "off")
+
+
+#----SAMPLE DISTRIBUTIONS
+# SUBSCALES
+cowplot::plot_grid(
+  sticsa_cog_plot, 
+  sticsa_som_plot
+)
+
+# TOTAL SCORE
+sticsa_tot_plot
+```
+
+### Reliability
+
+Cronbach's alpha and McDonald's omega
+
+```{r sticsa_t_reliability}
+#| echo: false
+
+#----CRONBACH'S ALPHA
+sticsa_cog_alpha <- psych::alpha(df.sticsa[,sticsa_cog_items])
+sticsa_som_alpha <- psych::alpha(df.sticsa[,sticsa_som_items])
+sticsa_tot_alpha <- psych::alpha(df.sticsa)
+
+# print
+cat("\n# Cronbach's alpha \n")
+cat("\n## Cognitive anxiety \n")
+print(sticsa_cog_alpha, digits = 3)
+cat("\n## Somatic anxiety \n")
+print(sticsa_som_alpha, digits = 3)
+cat("\n## Total score \n")
+print(sticsa_tot_alpha, digits = 3)
+
+
+#----MCDONALD'S OMEGA
+# COGNITIVE ANXIETY
+sticsa_cog_omega <- psych::omega(
+  df.sticsa[,sticsa_cog_items],
+  fm = "ml",
+  nfactors = 1,
+  plot = FALSE
+)
+
+# SOMATIC ANXIETY
+sticsa_som_omega <- psych::omega(
+  df.sticsa[,sticsa_som_items],
+  fm = "ml",
+  nfactors = 1,
+  plot = FALSE
+)
+
+# TOTAL SCORE
+sticsa_tot_omega <- psych::omega(
+  df.sticsa,
+  fm = "ml",
+  nfactors = 2,
+  plot = FALSE
+)
+
+# CONFIDENCE INTERVALS
+if (compute_rel_ci == TRUE){
+  #----omega total
+  # cognitive anxiety
+  sticsa_cog_omega_tot_ci <- MBESS::ci.reliability(
+    data = df.sticsa[, sticsa_cog_items],
+    type = "omega",
+    interval.type = "bca",
+    B = 1000
+  )
+  # somatic anxiety
+  sticsa_som_omega_tot_ci <- MBESS::ci.reliability(
+    data = df.sticsa[, sticsa_som_items],
+    type = "omega",
+    interval.type = "bca",
+    B = 1000
+  )
+  # total score
+  sticsa_tot_omega_tot_ci <- MBESS::ci.reliability(
+    data = df.sticsa,
+    type = "omega",
+    interval.type = "bca",
+    B = 1000
+  )
+} else {
+  sticsa_cog_omega_tot_ci <- list(
+    ci.lower = NA_real_,
+    ci.upper = NA_real_
+  )
+  sticsa_som_omega_tot_ci <- list(
+    ci.lower = NA_real_,
+    ci.upper = NA_real_
+  )
+  sticsa_tot_omega_tot_ci <- list(
+    ci.lower = NA_real_,
+    ci.upper = NA_real_
+  )
+}
+
+# CONFIRMATORY FACTOR ANALYSIS
+# model
+sticsa_cfa_m <- "
+  cog =~ sticsa_03 + sticsa_04 + sticsa_05 + sticsa_09 + sticsa_10 +
+         sticsa_11 + sticsa_13 + sticsa_16 + sticsa_17 + sticsa_19
+  
+  som =~ sticsa_01 + sticsa_02 + sticsa_06 + sticsa_07 + sticsa_08 +
+         sticsa_12 + sticsa_14 + sticsa_15 + sticsa_18 + sticsa_20 +
+         sticsa_21
+"
+# fit
+sticsa_cfa_fit <- lavaan::cfa(sticsa_cfa_m, data = df.sticsa, std.lv = TRUE)
+sticsa_cfa_rel <- semTools::compRelSEM(sticsa_cfa_fit, tau.eq = FALSE, return.total = TRUE)
+
+
+#----DATAFRAME
+df.sticsa_rel <- data.frame(
+  quest = "sticsa-t",
+  scale = c("cognitve anxiety", "somatic anxiety", "total score"),
+  alpha = c(
+    sticsa_cog_alpha$total$raw_alpha, 
+    sticsa_som_alpha$total$raw_alpha,
+    sticsa_tot_alpha$total$raw_alpha
+  ),
+  alpha_ci_lower = c(
+    as.numeric(sticsa_cog_alpha$feldt$lower.ci), 
+    as.numeric(sticsa_som_alpha$feldt$lower.ci),
+    as.numeric(sticsa_tot_alpha$feldt$lower.ci)
+  ),
+  alpha_ci_upper = c(
+    as.numeric(sticsa_cog_alpha$feldt$upper.ci), 
+    as.numeric(sticsa_som_alpha$feldt$upper.ci),
+    as.numeric(sticsa_tot_alpha$feldt$upper.ci)
+  ),
+  omega_h = c(NA_real_, NA_real_, sticsa_tot_omega$omega_h),
+  omega_tot = c(
+    sticsa_cog_omega$omega.tot, 
+    sticsa_som_omega$omega.tot,
+    sticsa_tot_omega$omega.tot
+  ),
+  omega_tot_cfa = as.numeric(sticsa_cfa_rel),
+  omega_tot_ci_lower = c(
+    sticsa_cog_omega_tot_ci$ci.lower, 
+    sticsa_som_omega_tot_ci$ci.lower,
+    sticsa_tot_omega_tot_ci$ci.lower
+  ),
+  omega_tot_ci_upper = c(
+    sticsa_cog_omega_tot_ci$ci.upper, 
+    sticsa_som_omega_tot_ci$ci.upper,
+    sticsa_tot_omega_tot_ci$ci.upper
+  )
+)
+
+# SUMMARY TABLE
+kableExtra::kbl(df.sticsa_rel, digits = 3, caption = "STICSA-T") |> 
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+## PTSD Checklist-Civilian Version (PCL-C)
+
+- English version: Weathers et al. (1994)
+- Psychometric properties: [Ruggiero et al., 2003](https://doi.org/10.1023/A:1025714729117)
+
+***
+
+Questionnaire information:
+
+- Number of items: 17
+- Coding scale: from 1 to 5
+  - 1 = Not at all
+  - 2 = A little bit
+  - 3 = Moderately
+  - 4 = Quite a bit
+  - 5 = Extremely
+- No reverse-coded items
+- Scale: sum of all items; range = \[17, 85\]
+
+***
+
+### Scoring
+
+```{r pcl_scoring}
+#-------------------------------------------------------------------------------
+# PTSD Checklist (PCL-C)
+#-------------------------------------------------------------------------------
+#----ITEMS
+pcl_items <- paste0("pclc_", sprintf("%02d", 1:17))
+
+
+#----DATAFRAME
+df.pcl <- df.quest |> 
+  dplyr::select(all_of(pcl_items))
+
+
+#----MISSING VALUES
+unlist(apply(is.na(df.pcl), 2, which))
+
+
+#----DATA IMPUTATION
+# set seed for reproducibility
+set.seed(seed)
+
+# data imputation
+pcl_fmla <- as.formula(paste("~", paste(pcl_items, collapse = "+")))
+pcl_imp <- Hmisc::aregImpute(
+  formula = pcl_fmla, 
+  data = df.pcl, 
+  nk = 0,
+  n.impute = 50
+)
+pcl_imp
+
+#----impute median
+# imputed datasets
+pcl_imp.list <- lapply(1:50, function(i) {
+
+  Hmisc::impute.transcan(
+    pcl_imp,
+    imputation = i,
+    data = df.pcl,
+    list.out = TRUE,
+    pr = FALSE,
+    check = FALSE
+  ) |>
+    as.data.frame()
+
+})
+
+# start from the original data
+df.pcl_imp <- df.pcl
+
+# replace missing values by the median across the 50 imputations
+for (v in names(df.pcl)) {
+
+  # imputed values
+  pcl_imp.values <- sapply(
+    pcl_imp.list,
+    function(x) x[[v]]
+  )
+  # median across imputations
+  med.imp <- apply(
+    pcl_imp.values,
+    1,
+    median
+  )
+  # replace only missing values
+  idx <- is.na(df.pcl[[v]])
+
+  df.pcl_imp[idx, v] <- med.imp[idx]
+}
+
+
+#----SCORING
+# TOTAL SCORE
+df.quest <- df.quest |> 
+  dplyr::mutate(
+    # total score
+    pcl_tot = rowSums(df.pcl_imp),
+    pcl_tot_z = scale(pcl_tot)[,1]
+  )
+
+
+#----DESCRIPTIVE STATS
+pcl_tot_dstats <- as.data.frame(psych::describe(df.quest$pcl_tot))
+
+# DATAFRAME
+df.pcl_dstats <- pcl_tot_dstats |> 
+  dplyr::select(-vars) |> 
+  dplyr::mutate(
+    quest = "pcl-c",
+    scale = "total score"
+  ) |> 
+  dplyr::relocate(c("quest", "scale")) |> 
+  tibble::remove_rownames()
+
+# SUMMARY TABLE
+kableExtra::kbl(df.pcl_dstats, digits = 2, caption = "PCL-C") |> 
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+### Score distributions 
+
+Plot sample distributions of PTSD symptom severity total score
+
+```{r pcl_plot}
+#| echo: false
+
+#----DENSITY/RAINCLOUD PLOT
+# TOTAL SCORE
+pcl_tot_plot <- ggplot(data = df.quest, aes(x = pcl_tot)) +
+  geom_density(color = NA, fill = "dimgray", alpha = 1/3) +
+  geom_boxplot(
+    aes(y = 0),
+    outlier.shape = NA, 
+    notch = TRUE,
+    width = .01
+  ) +
+  geom_point(
+    aes(y = -.03, color = sex, fill = sex),
+    alpha = 2/3,
+    shape = 16, 
+    size = 3,
+    position = position_jitter(height = .015, width = 0, seed = seed)
+  ) +
+  geom_pointrange(
+    data = pcl_tot_dstats,
+    aes(
+      x = mean, 
+      y = -.01, 
+      xmin = mean - qnorm(.975) * se, 
+      xmax = mean + qnorm(.975) * se),
+    linewidth = 1,
+    size = 1/3
+  ) +
+  labs(x = "PTSD symptom severity\n(PCL-C)", y = "Density") +
+  scale_x_continuous(
+    breaks = seq(0,85,5), 
+    limits = c(17,85), 
+    expand = c(0,0)
+  ) +
+  scale_y_continuous(
+    breaks = seq(0,.10,.02), 
+    limits = c(-.06,.10), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = "Sex", 
+    option = vir_opt, 
+    aesthetics = c("color", "fill"),
+    labels = c("F", "M")
+  ) + 
+  plot.theme + 
+  coord_cartesian(clip = "off")
+
+
+#----SAMPLE DISTRIBUTION
+# TOTAL SCORE
+pcl_tot_plot
+```
+
+### Reliability
+
+Cronbach's alpha and McDonald's omega
+
+```{r pcl_reliability}
+#| echo: false
+
+#----CRONBACH'S ALPHA
+pcl_tot_alpha <- psych::alpha(df.pcl)
+
+# print
+cat("\n# Cronbach's alpha \n")
+cat("\n## Total score \n")
+print(pcl_tot_alpha, digits = 3)
+
+
+#----MCDONALD'S OMEGA
+# TOTAL SCORE
+pcl_tot_omega <- psych::omega(
+  df.pcl,
+  fm = "ml",
+  nfactors = 1,
+  plot = FALSE
+)
+
+# CONFIDENCE INTERVALS
+if (compute_rel_ci == TRUE){
+  #----omega total
+  # total score
+  pcl_tot_omega_tot_ci <- MBESS::ci.reliability(
+    data = df.pcl,
+    type = "omega",
+    interval.type = "bca",
+    B = 1000
+  )
+} else {
+  pcl_tot_omega_tot_ci <- list(
+    ci.lower = NA_real_,
+    ci.upper = NA_real_
+  )
+}
+
+# CONFIRMATORY FACTOR ANALYSIS
+# model
+pcl_cfa_m <- "
+  tot =~ pclc_01 + pclc_02 + pclc_03 + pclc_04 + pclc_05 + pclc_06 + pclc_07 +
+         pclc_08 + pclc_09 + pclc_10 + pclc_11 + pclc_12 + pclc_13 + pclc_14 +
+         pclc_15 + pclc_16 + pclc_17
+"
+# fit
+pcl_cfa_fit <- lavaan::cfa(pcl_cfa_m, data = df.pcl, std.lv = TRUE)
+pcl_cfa_rel <- semTools::compRelSEM(pcl_cfa_fit, tau.eq = FALSE, return.total = TRUE)
+
+
+#----DATAFRAME
+df.pcl_rel <- data.frame(
+  quest = "pcl-c",
+  scale = "total score",
+  alpha = pcl_tot_alpha$total$raw_alpha,
+  alpha_ci_lower = as.numeric(pcl_tot_alpha$feldt$lower.ci),
+  alpha_ci_upper = as.numeric(pcl_tot_alpha$feldt$upper.ci),
+  omega_tot = pcl_tot_omega$omega.tot,
+  omega_tot_cfa = as.numeric(pcl_cfa_rel),
+  omega_tot_ci_lower = pcl_tot_omega_tot_ci$ci.lower,
+  omega_tot_ci_upper = pcl_tot_omega_tot_ci$ci.upper
+)
+
+# SUMMARY TABLE
+kableExtra::kbl(df.pcl_rel, digits = 3, caption = "PCL-C") |> 
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+## Internet Addiction Test (IAT)
+
+* English version: [Young, 1998](https://doi.org/10.1089/cpb.1998.1.237)
+
+***
+
+Questionnaire information:
+
+- Number of items: 20
+- Coding scale: from 0 to 5
+  - 0 = Not applicable
+  - 1 = Rarely 
+  - 2 = Occasionally
+  - 3 = Frequently
+  - 4 = Often
+  - 5 = Always
+- No reverse-coded items
+- Scale:
+  - Total score: sum of all items; range = \[0, 100\]
+
+***
+
+### Scoring
+
+```{r iat_scoring}
+#-------------------------------------------------------------------------------
+# INTERNET ADDICTION TEST (IAT)
+#-------------------------------------------------------------------------------
+#----ITEMS
+iat_items <- paste0("iat_", sprintf("%02d", 1:20))
+
+
+#----DATAFRAME
+df.iat <- df.quest |> 
+  dplyr::select(all_of(iat_items))
+
+
+#----MISSING VALUES
+unlist(apply(is.na(df.iat), 2, which))
+
+
+#----DATA IMPUTATION
+# set seed for reproducibility
+set.seed(seed)
+
+# data imputation
+iat_fmla <- as.formula(paste("~", paste(iat_items, collapse = "+")))
+iat_imp <- Hmisc::aregImpute(
+  formula = iat_fmla, 
+  data = df.iat, 
+  nk = 0,
+  n.impute = 50
+)
+iat_imp
+
+#----impute median
+# imputed datasets
+iat_imp.list <- lapply(1:50, function(i) {
+
+  Hmisc::impute.transcan(
+    iat_imp,
+    imputation = i,
+    data = df.iat,
+    list.out = TRUE,
+    pr = FALSE,
+    check = FALSE
+  ) |>
+    as.data.frame()
+
+})
+
+# start from the original data
+df.iat_imp <- df.iat
+
+# replace missing values by the median across the 50 imputations
+for (v in names(df.iat)) {
+
+  # imputed values
+  iat_imp.values <- sapply(
+    iat_imp.list,
+    function(x) x[[v]]
+  )
+  # median across imputations
+  med.imp <- apply(
+    iat_imp.values,
+    1,
+    median
+  )
+  # replace only missing values
+  idx <- is.na(df.iat[[v]])
+
+  df.iat_imp[idx, v] <- med.imp[idx]
+}
+
+
+#----SCORING
+# TOTAL SCORE
+df.quest <- df.quest |> 
+  dplyr::mutate(
+    # total score
+    iat_tot = rowSums(df.iat_imp),
+    iat_tot_z = scale(iat_tot)[,1]
+  )
+
+
+#----DESCRIPTIVE STATS
+iat_tot_dstats <- as.data.frame(psych::describe(df.quest$iat_tot))
+
+# DATAFRAME
+df.iat_dstats <- iat_tot_dstats |> 
+  dplyr::select(-vars) |> 
+  dplyr::mutate(
+    quest = "iat",
+    scale = "total score"
+  ) |> 
+  dplyr::relocate(c("quest", "scale")) |> 
+  tibble::remove_rownames()
+
+# SUMMARY TABLE
+kableExtra::kbl(df.iat_dstats, digits = 2, caption = "IAT") |> 
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+### Score distributions 
+
+Plot sample distributions of internet addiciton total score
+
+```{r iat_plot}
+#| echo: false
+
+#----DENSITY/RAINCLOUD PLOT
+# TOTAL SCORE
+iat_tot_plot <- ggplot(data = df.quest, aes(x = iat_tot)) +
+  geom_density(color = NA, fill = "dimgray", alpha = 1/3) +
+  geom_boxplot(
+    aes(y = 0),
+    outlier.shape = NA, 
+    notch = TRUE,
+    width = .01
+  ) +
+  geom_point(
+    aes(y = -.03, color = sex, fill = sex),
+    alpha = 2/3,
+    shape = 16, 
+    size = 3,
+    position = position_jitter(height = .015, width = 0, seed = seed)
+  ) +
+  geom_pointrange(
+    data = iat_tot_dstats,
+    aes(
+      x = mean, 
+      y = -.01, 
+      xmin = mean - qnorm(.975) * se, 
+      xmax = mean + qnorm(.975) * se),
+    linewidth = 1,
+    size = 1/3
+  ) +
+  labs(x = "Internet addiction\n(IAT)", y = "Density") +
+  scale_x_continuous(
+    breaks = seq(0,100,10), 
+    limits = c(0,100), 
+    expand = c(0,0)
+  ) +
+  scale_y_continuous(
+    breaks = seq(0,.04,.01), 
+    limits = c(-.06,.04), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = "Sex", 
+    option = vir_opt, 
+    aesthetics = c("color", "fill"),
+    labels = c("F", "M")
+  ) + 
+  plot.theme + 
+  coord_cartesian(clip = "off")
+
+
+#----SAMPLE DISTRIBUTION
+# TOTAL SCORE
+iat_tot_plot
+```
+
+### Reliability
+
+Cronbach's alpha and McDonald's omega
+
+```{r iat_reliability}
+#| echo: false
+
+#----CRONBACH'S ALPHA
+iat_tot_alpha <- psych::alpha(df.iat)
+
+# print
+cat("\n# Cronbach's alpha \n")
+cat("\n## Total score \n")
+print(iat_tot_alpha, digits = 3)
+
+
+#----MCDONALD'S OMEGA
+# TOTAL SCORE
+iat_tot_omega <- psych::omega(
+  df.iat,
+  fm = "ml",
+  nfactors = 1,
+  plot = FALSE
+)
+
+# CONFIDENCE INTERVALS
+if (compute_rel_ci == TRUE){
+  #----omega total
+  # total score
+  iat_tot_omega_tot_ci <- MBESS::ci.reliability(
+    data = df.iat,
+    type = "omega",
+    interval.type = "bca",
+    B = 1000
+  )
+} else {
+  iat_tot_omega_tot_ci <- list(
+    ci.lower = NA_real_,
+    ci.upper = NA_real_
+  )
+}
+
+# CONFIRMATORY FACTOR ANALYSIS
+# model
+iat_cfa_m <- "
+  tot =~ iat_01 + iat_02 + iat_03 + iat_04 + iat_05 + iat_06 + iat_07 +
+         iat_08 + iat_09 + iat_10 + iat_11 + iat_12 + iat_13 + iat_14 +
+         iat_15 + iat_16 + iat_17 + iat_18 + iat_19 + iat_20
+"
+# fit
+iat_cfa_fit <- lavaan::cfa(iat_cfa_m, data = df.iat, std.lv = TRUE)
+iat_cfa_rel <- semTools::compRelSEM(iat_cfa_fit, tau.eq = FALSE, return.total = TRUE)
+
+
+#----DATAFRAME
+df.iat_rel <- data.frame(
+  quest = "iat",
+  scale = "total score",
+  alpha = iat_tot_alpha$total$raw_alpha,
+  alpha_ci_lower = as.numeric(iat_tot_alpha$feldt$lower.ci),
+  alpha_ci_upper = as.numeric(iat_tot_alpha$feldt$upper.ci),
+  omega_tot = iat_tot_omega$omega.tot,
+  omega_tot_cfa = as.numeric(iat_cfa_rel),
+  omega_tot_ci_lower = iat_tot_omega_tot_ci$ci.lower,
+  omega_tot_ci_upper = iat_tot_omega_tot_ci$ci.upper
+)
+
+# SUMMARY TABLE
+kableExtra::kbl(df.iat_rel, digits = 3, caption = "IAT") |> 
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+## Alcohol Use Disorders Identification Test (AUDIT)
+
+* English version: [Saunders et al., 1993](https://doi.org/10.1111/j.1360-0443.1993.tb02093.x)
+
+***
+
+Questionnaire information:
+
+- Number of items: 10
+- Coding scale:
+  - 0, 1, 2, 3, 4 for items 1-8
+  - 0, 2, 4 for items 9,10
+- No reverse-coded items
+- Scale:
+  - Total score: sum of all items; range = \[0, 40\]
+
+***
+
+### Scoring
+
+```{r audit_scoring}
+#----ITEMS
+audit_items <- paste0("audit_", sprintf("%02d", 1:10))
+
+
+#----DATAFRAME
+df.audit <- df.quest |> 
+  dplyr::select(all_of(audit_items))
+
+
+#----MISSING VALUES
+unlist(apply(is.na(df.audit), 2, which))
+
+
+#----DATA IMPUTATION
+# set seed for reproducibility
+set.seed(seed)
+
+# data imputation
+audit_fmla <- as.formula(paste("~", paste(audit_items, collapse = "+")))
+audit_imp <- Hmisc::aregImpute(
+  formula = audit_fmla, 
+  data = df.audit, 
+  nk = 0,
+  n.impute = 50
+)
+audit_imp
+
+#----impute median
+# imputed datasets
+audit_imp.list <- lapply(1:50, function(i) {
+
+  Hmisc::impute.transcan(
+    audit_imp,
+    imputation = i,
+    data = df.audit,
+    list.out = TRUE,
+    pr = FALSE,
+    check = FALSE
+  ) |>
+    as.data.frame()
+
+})
+
+# start from the original data
+df.audit_imp <- df.audit
+
+# replace missing values by the median across the 50 imputations
+for (v in names(df.audit)) {
+
+  # imputed values
+  audit_imp.values <- sapply(
+    audit_imp.list,
+    function(x) x[[v]]
+  )
+  # median across imputations
+  med.imp <- apply(
+    audit_imp.values,
+    1,
+    median
+  )
+  # replace only missing values
+  idx <- is.na(df.audit[[v]])
+
+  df.audit_imp[idx, v] <- med.imp[idx]
+}
+
+
+#----SCORING
+# TOTAL SCORE
+df.quest <- df.quest |> 
+  dplyr::mutate(
+    # total score
+    audit_tot = rowSums(df.audit_imp),
+    audit_tot_z = scale(audit_tot)[,1]
+  )
+
+
+#----DESCRIPTIVE STATS
+audit_tot_dstats <- as.data.frame(psych::describe(df.quest$audit_tot))
+
+# DATAFRAME
+df.audit_dstats <- audit_tot_dstats |> 
+  dplyr::select(-vars) |> 
+  dplyr::mutate(
+    quest = "audit",
+    scale = "total score"
+  ) |> 
+  dplyr::relocate(c("quest", "scale")) |> 
+  tibble::remove_rownames()
+
+# SUMMARY TABLE
+kableExtra::kbl(df.audit_dstats, digits = 2, caption = "AUDIT") |> 
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+### Score distributions 
+
+Plot sample distributions of alcohol use total score
+
+```{r audit_plot}
+#| echo: false
+
+#----DENSITY/RAINCLOUD PLOT
+# TOTAL SCORE
+audit_tot_plot <- ggplot(data = df.quest, aes(x = audit_tot)) +
+  geom_density(color = NA, fill = "dimgray", alpha = 1/3) +
+  geom_boxplot(
+    aes(y = 0),
+    outlier.shape = NA, 
+    notch = TRUE,
+    width = .01
+  ) +
+  geom_point(
+    aes(y = -.03, color = sex, fill = sex),
+    alpha = 2/3,
+    shape = 16, 
+    size = 3,
+    position = position_jitter(height = .015, width = 0, seed = seed)
+  ) +
+  geom_pointrange(
+    data = audit_tot_dstats,
+    aes(
+      x = mean, 
+      y = -.01, 
+      xmin = mean - qnorm(.975) * se, 
+      xmax = mean + qnorm(.975) * se),
+    linewidth = 1,
+    size = 1/3
+  ) +
+  labs(x = "Alcohol use score\n(AUDIT)", y = "Density") +
+  scale_x_continuous(
+    breaks = seq(0,40,5), 
+    limits = c(0,40), 
+    expand = c(0,0)
+  ) +
+  scale_y_continuous(
+    breaks = seq(0,.10,.025), 
+    limits = c(-.06,.10), 
+    expand = c(0,0)
+  ) +
+  scale_fill_viridis_d(
+    name = "Sex", 
+    option = vir_opt, 
+    aesthetics = c("color", "fill"),
+    labels = c("F", "M")
+  ) + 
+  plot.theme + 
+  coord_cartesian(clip = "off")
+
+
+#----SAMPLE DISTRIBUTION
+# TOTAL SCORE
+audit_tot_plot
+```
+
+### Reliability
+
+Cronbach's alpha and McDonald's omega
+
+```{r audit_reliability}
+#| echo: false
+
+#----CRONBACH'S ALPHA
+audit_tot_alpha <- psych::alpha(df.audit)
+
+# print
+cat("\n# Cronbach's alpha \n")
+cat("\n## Total score \n")
+print(audit_tot_alpha, digits = 3)
+
+
+#----MCDONALD'S OMEGA
+# TOTAL SCORE
+audit_tot_omega <- psych::omega(
+  df.audit,
+  fm = "ml",
+  nfactors = 1,
+  plot = FALSE
+)
+
+# CONFIDENCE INTERVALS
+if (compute_rel_ci == TRUE){
+  #----omega total
+  # total score
+  audit_tot_omega_tot_ci <- MBESS::ci.reliability(
+    data = df.audit,
+    type = "omega",
+    interval.type = "bca",
+    B = 1000
+  )
+} else {
+  audit_tot_omega_tot_ci <- list(
+    ci.lower = NA_real_,
+    ci.upper = NA_real_
+  )
+}
+
+# CONFIRMATORY FACTOR ANALYSIS
+# model
+audit_cfa_m <- "
+  tot =~ audit_01 + audit_02 + audit_03 + audit_04 + audit_05 + audit_06 + audit_07 +
+         audit_08 + audit_09 + audit_10
+"
+# fit
+audit_cfa_fit <- lavaan::cfa(audit_cfa_m, data = df.audit, std.lv = TRUE)
+audit_cfa_rel <- semTools::compRelSEM(audit_cfa_fit, tau.eq = FALSE, return.total = TRUE)
+
+
+#----DATAFRAME
+df.audit_rel <- data.frame(
+  quest = "audit",
+  scale = "total score",
+  alpha = audit_tot_alpha$total$raw_alpha,
+  alpha_ci_lower = as.numeric(audit_tot_alpha$feldt$lower.ci),
+  alpha_ci_upper = as.numeric(audit_tot_alpha$feldt$upper.ci),
+  omega_tot = audit_tot_omega$omega.tot,
+  omega_tot_cfa = as.numeric(audit_cfa_rel),
+  omega_tot_ci_lower = audit_tot_omega_tot_ci$ci.lower,
+  omega_tot_ci_upper = audit_tot_omega_tot_ci$ci.upper
+)
+
+# SUMMARY TABLE
+kableExtra::kbl(df.audit_rel, digits = 3, caption = "AUDIT") |> 
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+## Questionnaire subscales
+
+### Dataframe
+
+Create dataframe including the questionnaire subscales
+
+```{r subscales_df}
+#----CREATE SUBSCALES DATAFRAME
+df.subscales <- df.quest |> 
+  dplyr::select(
+    participant_id,
+    sticsa_cog, sticsa_som,
+    pcl_tot,
+    iat_tot,
+    audit_tot
+  )
+
+# LONG FORMAT
+df.subscales_long <- df.subscales |> 
+  tidyr::pivot_longer(
+    cols = c(sticsa_cog:audit_tot),
+    names_to = "scale",
+    values_to = "score",
+    names_transform = list(scale = as.factor)
+  ) |> 
+  # questionnaire name
+  dplyr::mutate(quest = sub("\\_.*", "", scale)) |> 
+  dplyr::group_by(scale) |> 
+  # descriptive stats
+  dplyr::mutate(
+    mean = mean(score, na.rm = TRUE),
+    sd = sd(score, na.rm = TRUE),
+    se = sd/sqrt(length(unique(participant_id))),
+    ci95.lb = mean - qnorm(.975)*se,
+    ci95.ub = mean + qnorm(.975)*se,
+    .groups = "drop"
+  ) |> 
+  # reorder subscales and questionnaires + compute min/max
+  dplyr::mutate(
+    # reorder subscales
+    scale = factor(scale, levels = c(
+      "sticsa_cog", "sticsa_som",
+      "pcl_tot",
+      "iat_tot",
+      "audit_tot"
+    )),
+    # reorder questionnaires
+    quest = factor(quest, levels = c(
+      "sticsa",
+      "pcl",
+      "iat",
+      "audit"
+    )),
+    # compute min
+    min_scale = case_when(
+      scale %in% c("sticsa_cog", "sticsa_som") ~ 10,
+      scale == "pcl_tot" ~ 17,
+      .default = 0
+    ),
+    # compute max
+    max_scale = case_when(
+      scale %in% c("sticsa_cog", "audit") ~ 40,
+      scale == "sticsa_som" ~ 44,
+      scale == "ius_tot" ~ 135,
+      scale == "iat_tot" ~ 100,
+    )
+  )
+```
+
+### Descriptive statistics
+
+<See Table 6, p. 40>
+
+```{r subscales_dstats}
+#----SUMMARY TABLE
+# DESCRIPTIVE STATS DATAFRAME
+df.subscales_dstats <- dplyr::bind_rows(
+  df.sticsa_dstats,
+  df.pcl_dstats,
+  df.iat_dstats,
+  df.audit_dstats
+) |> 
+  dplyr::select(
+    quest, scale, n, mean, sd
+  )
+
+# RELIABILITY DATAFRAME
+df.subscales_rel <- dplyr::bind_rows(
+  df.sticsa_rel,
+  df.pcl_rel,
+  df.iat_rel,
+  df.audit_rel
+) |> 
+  tibble::remove_rownames()
+
+# COMBINED DF
+df.subscales_dstats_rel <- dplyr::bind_cols(
+  df.subscales_dstats,
+  df.subscales_rel
+) |> 
+  dplyr::rename(
+    quest = quest...1,
+    scale = scale...2
+  ) |> 
+  dplyr::select(-c(contains("...")))
+
+# SUMMARY TABLE
+kableExtra::kbl(df.subscales_dstats_rel, digits = 2) |> 
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover"),
+    fixed_thead = TRUE
+  )
+```
+
+### Score distributions
+
+Plot the distributions of the questionnaire subscales in a single plot
+
+<See Figure XX, p. XX>
+
+```{r subscales_plot}
+#| echo: false
+#| warning: false
+#| fig-width: 12
+#| fig-height: 9
+
+#----SUBSCALE LABELS
+scale_labels <- c(
+  sticsa_cog = "Cognitive\nanxiety", 
+  sticsa_som = "Somatic\nanxiety",
+  pcl_tot = "PTSD\nseverity",
+  iat_tot = "Internet\naddiction",
+  audit_tot = "Alcohol\nuse"
+)
+scale_labels2 <- gsub("\n", " ", scale_labels)
+
+quest_labels <- c(
+  sticsa = "STICSA-T", 
+  pcl = "PCL-C",
+  iat = "IAT", 
+  audit = "AUDIT"
+)
+
+
+#----PLOT DISTRIBUTIONS
+subscales.plot <- ggplot(
+  data = df.subscales_long, 
+  aes(x = score, fill = quest)
+) +
+  geom_histogram(aes(y = after_stat(density)), alpha = .5) +
+  geom_density(aes(color = quest), alpha = 1/3) +
+  geom_vline(
+    aes(xintercept = mean),
+    linewidth = .5
+  ) +
+  geom_vline(
+    aes(xintercept = ci95.lb),
+    color = "darkgray",
+    linetype = "solid",
+    linewidth = .5
+  ) +
+  geom_vline(
+    aes(xintercept = ci95.ub),
+    color = "darkgray",
+    linetype = "solid",
+    linewidth = .5
+  ) +
+  geom_blank(aes(x = max_scale)) +
+  facet_wrap(
+    ~ scale, 
+    scales = "free", 
+    labeller = labeller(scale = scale_labels)
+  ) +
+  labs(x = "Subscale scores", y = "Density") +
+  scale_fill_viridis_d(
+    name = "Questionnaires", 
+    begin = vir_begin,
+    end = vir_end,
+    option = vir_opt2,
+    aesthetics = c("color", "fill"),
+    labels = quest_labels
+  ) + 
+  plot.theme + 
+  theme(
+    axis.title = element_text(size = 20),
+    legend.position = "right", 
+    legend.justification = "center",
+    legend.text = element_text(size = 16),
+    legend.title = element_text(size = 18),
+    strip.text = element_text(size = 13)
+  )
+subscales.plot
+```
+
+***
+# **EXPLORATORY FACTOR ANALYSIS**
+***
+
+Compute EFA to extract transdiagnostic factors from questionnaire data
+
+<See Results, "Computational determinants of behavioral extinction across anxiety and problematic reward-seeking", pp. 18-19; and Methods, section Statistical analyses, "*Transdiagnositc phenotyping*" (p. 50)>
+
+## Dataframe
+
+```{r efa_df}
+#----DATAFRAME
+df.fa <- df.quest |> 
+  dplyr::select(
+    sticsa_cog,
+    sticsa_som,
+    pcl_tot,
+    iat_tot,
+    audit_tot
+  )
+```
+
+## Correlation between subscales
+
+```{r efa_r}
+#----PEARSON CORRELATIONS
+# COEFFICIENTS
+subscales.r <- cor(df.fa, method = "pearson")
+
+# P-VALUES
+subscales.r_p <- corrplot::cor.mtest(df.fa, method = "pearson")
+
+# SUMMARY
+subscales.r_sum <- psych::corr.test(
+  df.fa,
+  method = "pearson",
+  adjust = "fdr"
+)
+print(subscales.r_sum, digits = 3)
+
+# CONFIDENCE INTERVALS
+print(subscales.r_sum$ci)
+#-------------------------------------------------------------------------------
+#----SPEARMAN CORRELATIONS
+# COEFFICIENTS
+subscales.rho <- cor(df.fa, method = "spearman")
+
+# P-VALUES
+subscales.rho_p <- corrplot::cor.mtest(df.fa, method = "spearman")
+
+# SUMMARY
+subscales.rho_sum <- psych::corr.test(
+  df.fa,
+  method = "spearman",
+  adjust = "fdr"
+)
+print(subscales.rho_sum, digits = 3)
+
+# CONFIDENCE INTERVALS
+print(subscales.rho_sum$ci)
+#-------------------------------------------------------------------------------
+#----PLOT CORRELATION MATRIX
+# LABELS
+colnames(subscales.r) <- scale_labels2
+rownames(subscales.r) <- scale_labels2
+
+# COLOR PALETTE
+col1 <- colorRampPalette(RColorBrewer::brewer.pal(9, "PRGn"))
+
+# CORRELATION MATRIX WITH P-VALUES
+corrplot::corrplot(
+  corr = subscales.r,
+  method = "square",
+  type = "full",
+  addCoef.col = ifelse(subscales.r_p$p > .05, adjustcolor("transparent"), "black"),
+  p.mat = subscales.r_p$p,
+  col = col1(100),
+  cl.pos = "b",
+  cl.ratio = .1,
+  cl.length = 5,
+  cl.cex = 1.6,
+  tl.col = "black",
+  tl.cex = 1.6,
+  tl.pos = "l",
+  number.cex = 1.6,
+  insig = "pch",
+  # sig.level = c(.001, .01, .05),
+  pch.col = "gray70",
+  pch.cex = 1
+)
+
+# PLOT CORRELATION SCATTERPLOTS
+df.fa |> 
+  GGally::ggpairs()
+```
+
+## Data suitability for EFA
+
+Test whether sufficient correlations between subscales to conduct an EFA
+
+```{r efa_suitability}
+#----DATA SUITABILITY FOR EFA
+# KAISER-MEYER-OLKIN TEST
+print(psych::KMO(df.fa))
+
+# BARTLETT'S TEST OF SPHERICITY
+print(
+  psych::cortest.bartlett(
+    subscales.r,
+    n = nrow(df.fa)
+  )
+)
+```
+
+## Determine number of factors
+
+Determine the number of factors to extract using multiple methods including:
+
+- Parallel analysis
+- Very simple structure and minimum average partial procedure
+- Sequential chi-square model tests, 90% of lower RMSEA bound, and AIC
+- Comparison data
+
+```{r efa_n_fact}
+#----DETERMINE NUMBER OF FACTORS
+# METHOD 1: PARALLEL ANALYSIS
+efa.n_fact_pa <- psych::fa.parallel(df.fa, fm = "ml")
+
+# METHOD 2: VERY SIMPLE STRUCTURE (VSS) & MINIMUM AVERAGE PARTIAL (MAP) PROCEDURE
+efa.n_fact_map <- psych::vss(df.fa)
+print(efa.n_fact_map)
+
+# METHOD 3: SEQUENTIAL CHI-SQUARE MODEL TESTS (SMT), RMSEA, & AIC
+efa.n_fact_smt <- EFAtools::SMT(df.fa)
+print(efa.n_fact_smt)
+```
+
+## Compute EFA
+
+Compute EFA with 2 factors using maximum likelihood estimation and oblimin rotation
+
+```{r efa_run}
+#----COMPUTE EFA
+subscales.fa <- psych::fa(
+  r = df.fa,
+  nfactors = 2,
+  rotate = "oblimin",
+  fm = "ml"
+)
+
+# LOADINGS
+print(subscales.fa$loadings, cutoff = .2)
+```
+
+## Global fit indices
+
+Compute fit indices for EFA
+
+```{r efa_fit}
+#----GLOBAL FIT INDICES
+# CHI-SQUARE
+print(
+  paste0(
+    "chi-square: X(", 
+    subscales.fa$dof, 
+    ") = ", 
+    round(subscales.fa$STATISTIC,3), 
+    ", p = ", 
+    round(subscales.fa$PVAL,3) 
+  )
+)
+
+# RMSEA
+subscales.fa$RMSEA
+
+# RMSR
+subscales.fa$rms
+
+# TUCKER-LEWIS INDEX
+subscales.fa$TLI
+#-------------------------------------------------------------------------------
+```
+
+## Loadings
+
+Plot loading on extracted factors for each subscale
+
+```{r efa_load_plot}
+#| echo: false
+
+#----DATAFRAME
+df.fa_load <- data.frame(
+  f1_load = subscales.fa$loadings[,1],
+  f2_load = subscales.fa$loadings[,2]
+) |> 
+  dplyr::mutate(
+    scale = rownames(subscales.fa$loadings),
+    scale = factor(
+      scale,
+      levels = c(
+        "sticsa_cog",
+        "sticsa_som",
+        "pcl_tot",
+        "iat_tot",
+        "audit_tot"
+      )
+    ),
+    quest = sub("\\_.*", "", scale),
+    quest = factor(
+      quest,
+      levels = c(
+        "sticsa",
+        "pcl",
+        "iat",
+        "audit"
+      )
+    )
+  )
+
+# LONG FORMAT
+df.fa_load_long <- df.fa_load |> 
+  tidyr::pivot_longer(
+    cols = c(f1_load:f2_load),
+    names_to = "factor",
+    values_to = "load"
+  )
+
+
+#----FACTOR LOADINGS
+fa_load.plot <- ggplot(
+  data = df.fa_load_long,
+  aes(
+    x = load,
+    y = forcats::fct_rev(scale),
+    fill = quest
+  )
+) +
+  geom_vline(
+    xintercept = .25,
+    color = "gray",
+    linetype = "solid",
+    linewidth = 1/3
+  ) +
+  geom_vline(
+    xintercept = .5,
+    color = "gray",
+    linetype = "solid",
+    linewidth = 1/3
+  ) +
+  geom_vline(
+    xintercept = .75,
+    color = "gray",
+    linetype = "solid",
+    linewidth = 1/3
+  ) +
+  geom_vline(
+    xintercept = 1,
+    color = "gray",
+    linetype = "solid",
+    linewidth = 1/3
+  ) +
+  geom_bar(
+    stat = "identity",
+    alpha = 1,
+    color = NA,
+    width = .75
+  ) +
+  geom_vline(
+    xintercept = 0,
+    color = "black",
+    linetype = "solid",
+    linewidth = 2/3
+  ) +
+  facet_grid(
+    . ~ factor,
+    switch = "y",
+    labeller = labeller(
+      factor = c(
+        f1_load = "Anxiety",
+        f2_load = "Problematic\nreward-seeking"
+      )
+    )
+  ) +
+  labs(x = "Loadings") +
+  scale_x_continuous(
+    breaks = seq(0,1,.25),
+    limits = c(-.25,1.25),
+    expand = c(0,0),
+    labels = function(x) ifelse(x == 0, "0", ifelse(x == 1, "1", stringr::str_replace(x, '0(?=.)', '')))
+  ) +
+  scale_y_discrete(
+    name = NULL,
+    labels = scale_labels2
+  ) +
+  scale_fill_viridis_d(
+    name = "Questionnaires",
+    begin = vir_begin,
+    end = vir_end,
+    option = vir_opt2,
+    aesthetics = c("color", "fill"),
+    labels = quest_labels
+  ) +
+  guides(fill = guide_legend(title.position = "top")) +
+  plot.theme +
+  theme(
+  )
+fa_load.plot
+```
+
+## Factor scores
+
+Extract factor scores and assess factor indeterminacy
+
+```{r efa_fscores}
+#----FACTOR SCORES
+subscales.fa_fscores <- psych::factor.scores(
+  df.fa,
+  f = subscales.fa
+)
+
+# FACTOR INDETERMINACY
+subscales.fa_fscores$R2
+
+# DATAFRAME
+df.fa_fscores <- data.frame(
+  participant_id = df.quest$participant_id,
+  sex = df.quest$sex,
+  subscales.fa_fscores$scores
+) |> 
+  dplyr::rename(
+    f1 = ML1,
+    f2 = ML2
+  ) |> 
+  dplyr::relocate(f1, .after = sex) |> 
+  dplyr::relocate(f2, .after = f1)
+```
+
+Plot sample distributions of extracted factor scores
+
+```{r efa_fscores_plot}
+#| echo: false
+#| warning: false
+
+#----LONG DATAFRAME
+df.fa_fscores_long <- df.fa_fscores |> 
+  tidyr::pivot_longer(
+    cols = c(f1:f2),
+    names_to = "factor",
+    values_to = "score"
+  )
+
+
+#----SAMPLE DISTRIBUTIONS
+fscores.plot <- ggplot(
+  data = df.fa_fscores_long,
+  aes(x = score)
+) +
+  geom_density(
+    alpha = 1/3,
+    color = NA,
+    fill = "dimgray"
+  ) +
+  geom_boxplot(
+    aes(y = -.04),
+    width = .04,
+    notch = TRUE,
+    outlier.shape = NA
+  ) +
+  geom_point(
+    aes(
+      y = -.167,
+      color = sex,
+      fill = sex
+    ),
+    alpha = 2/3,
+    shape = 16,
+    size = 3,
+    position = position_jitter(
+      height = .0625,
+      width = 0,
+      seed = seed
+    )
+  ) +
+  geom_pointrange(
+    aes(
+      x = mean(score),
+      y = -.083,
+      xmin = mean(score) - qnorm(.975)*sd(score)/sqrt(length(unique(participant_id))),
+      xmax = mean(score) + qnorm(.975)*sd(score)/sqrt(length(unique(participant_id)))
+    ),
+    linewidth = 1
+  ) +
+  facet_grid(
+    . ~ factor,
+    labeller = labeller(
+      factor = c(
+        f1 = "Anxiety (Factor 1)",
+        f2 = "Addiction (Factor 2)"
+      )
+    ),
+    switch = "x"
+  ) +
+  labs(
+    x = "Factor scores",
+    y = "Density"
+  ) +
+  scale_x_continuous(
+    breaks = seq(-2,4,1),
+    limits = c(-2,4),
+    expand = c(0,0)
+  ) +
+  scale_y_continuous(
+    breaks = seq(0,.75,.25),
+    limits = c(-.25,.75),
+    expand = c(0,0)
+  ) + 
+  scale_fill_viridis_d(
+    name = "Sex",
+    option = vir_opt,
+    aesthetics = c("color", "fill"),
+    labels = c("f", "m")
+  ) +
+  plot.theme +
+  theme(
+    strip.placement = "outside",
+    legend.position = "right",
+    panel.spacing = unit(1.5, "lines")
+  ) +
+  coord_cartesian(clip = "off")
+fscores.plot
+```
+
+## Combined plot
+
+<See Figure 5, p. 19>
+
+```{r efa_plot}
+#| echo: false
+#| warning: false
+#| fig-width: 18
+
+#----COMBINED PLOT
+# LEGEND
+efa.plot_legend <- cowplot::get_legend(
+  subscales.plot + 
+    theme(
+      legend.justification = "center", 
+      legend.position = "top"
+    )
+)
+
+# CORRELATION PLOT
+efa.plot_r <- cowplot::ggdraw() +
+  cowplot::draw_image(
+    here::here(dir.code, "dupale_exp1_questionnaires_files/figure-html/efa_r-1.png"),
+    scale = 1
+  )
+
+# COMBINED PLOT
+efa.plot_combo <- cowplot::plot_grid(
+  subscales.plot + theme(legend.position = "none"),
+  efa.plot_r,
+  fa_load.plot + theme(legend.position = "none"),
+  nrow = 1,
+  labels = c("A", "B", "C"),
+  label_size = 24,
+  rel_widths = c(1,1.2,1),
+  align = "hv"
+)
+
+efa.plot <- cowplot::plot_grid(
+  efa.plot_legend,
+  efa.plot_combo,
+  nrow = 2,
+  rel_heights = c(.1,1)
+)
+efa.plot
+```
+
+```{r save_scoring_data}
+#| include: false
+#| echo: false
+
+#-------------------------------------------------------------------------------
+# EXPORT SCORED QUESTIONNAIRE DATA
+#-------------------------------------------------------------------------------
+#----FACTOR SCORES
+df.quest <- df.quest |> 
+  dplyr::left_join(df.fa_fscores)
+
+#----SAVE DATA
+if (exclusion == TRUE){
+  readr::write_tsv(
+    df.quest,
+    file = file.path(dir.code, "dupale_exp1_quest_score.tsv"),
+    na = "n/a"
+  )
+} else {
+  readr::write_tsv(
+    df.quest,
+    file = file.path(dir.code, "dupale_exp1_quest_score_all.tsv"),
+    na = "n/a"
+  )
+}
+```
