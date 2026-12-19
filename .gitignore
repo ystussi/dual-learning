@@ -12,5 +12,6 @@
 # ignore all contents of the data directory for now (to be updated)
 data/*
 
-# except LICENSE FILE
+# except LICENSE FILE and participants file
 !data/LICENSE
+!data/participants.tsv
